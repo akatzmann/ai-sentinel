@@ -3,7 +3,7 @@
 ## Purpose
 Self-contained, low-overhead HTTP proxy providing in-memory Fernet key decryption, token and spend budget enforcement, rate limiting, and test mock replay.
 
-## Requirements
+## ADDED Requirements
 
 ### Requirement: In-Memory Fernet Key Decryption
 The system SHALL read an encrypted key file on startup, decrypt it in-memory using the established Fernet key derivation, and inject upstream credentials without writing plain secrets to disk or returning them to clients.
