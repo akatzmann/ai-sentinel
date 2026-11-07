@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Sentinel - Lightweight Token & Key Proxy</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card-bg: #121927;
+      --border: #1f2b3e;
+      --accent: #38bdf8;
+      --accent-glow: rgba(56, 189, 248, 0.15);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --success: #34d399;
+      --warning: #fbbf24;
+      --code-bg: #0d131f;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 2rem 1rem;
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 3rem;
+      padding-bottom: 2rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.75rem;
+      background: var(--accent-glow);
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      border-radius: 9999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 1rem;
+    }
+    h1 {
+      font-size: 2.5rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      margin-bottom: 0.75rem;
+      background: linear-gradient(135deg, #fff 0%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    p.lead {
+      font-size: 1.15rem;
+      color: var(--text-muted);
+      max-width: 700px;
+      margin: 0 auto;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 3rem;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+    }
+    .card-icon {
+      font-size: 1.75rem;
+      margin-bottom: 0.75rem;
+    }
+    .card h3 {
+      font-size: 1.2rem;
+      margin-bottom: 0.5rem;
+      color: #fff;
+    }
+    .card p {
+      font-size: 0.95rem;
+      color: var(--text-muted);
+    }
+    .section-title {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin-bottom: 1rem;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9rem;
+      color: #e2e8f0;
+      margin-bottom: 2rem;
+    }
+    code {
+      font-family: inherit;
+    }
+    .table-container {
+      overflow-x: auto;
+      margin-bottom: 3rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.95rem;
+    }
+    th, td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: var(--card-bg);
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    footer {
+      text-align: center;
+      padding-top: 2rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="badge">Rootless Podman Service</div>
+      <h1>AI Sentinel Proxy</h1>
+      <p class="lead">In-memory Fernet credential decryption, fail-closed spend ceilings, and zero-cost mock testing in an ultra-lightweight, zero-dependency container.</p>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-icon">🔒</div>
+        <h3>Zero Key Leakage</h3>
+        <p>Mount <code>oai_key.enc</code> read-only. Keys are decrypted strictly in RAM and never exposed to client applications or environment variables.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">💰</div>
+        <h3>Fail-Closed Budgeting</h3>
+        <p>Enforce strict session ($0.10) and daily ($1.00) spend ceilings. Exceeded thresholds automatically fail closed with HTTP 429.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">⚡</div>
+        <h3>Live SSE Streaming</h3>
+        <p>Full support for Server-Sent Events streaming with real-time token tallying and zero buffering latency.</p>
+      </div>
+      <div class="card">
+        <div class="card-icon">🧪</div>
+        <h3>Zero-Cost Mocking</h3>
+        <p>Pass <code>X-Mock-Mode: true</code> to simulate realistic completions instantly with $0.00 spend and 0ms network latency.</p>
+      </div>
+    </div>
+
+    <h2 class="section-title">🚀 Quick Start with Podman</h2>
+    <pre><code># 1. Run container with volume mount
+podman run -d \
+  --name ai-sentinel \
+  -p 8088:8088 \
+  -v ./oai_key.enc:/keys/oai_key.enc:ro \
+  -v sentinel_data:/data \
+  -e SENTINEL_SESSION_BUDGET_USD=0.25 \
+  ai-sentinel:latest
+
+# 2. Check health status
+curl http://localhost:8088/health</code></pre>
+
+    <h2 class="section-title">🐍 Python Client Integration</h2>
+    <pre><code>from openai import OpenAI
+
+# Connect to AI Sentinel Proxy on port 8088
+client = OpenAI(
+    base_url="http://localhost:8088/v1",
+    api_key="sentinel-local"
+)
+
+response = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Hello from AI Sentinel!"}]
+)
+print(response.choices[0].message.content)</code></pre>
+
+    <h2 class="section-title">📡 Observability Endpoints</h2>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Endpoint</th>
+            <th>Method</th>
+            <th>Description</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>/health</code></td>
+            <td>GET</td>
+            <td>Health probe with provider, default model, and key status</td>
+          </tr>
+          <tr>
+            <td><code>/budget</code></td>
+            <td>GET</td>
+            <td>Live session spend, daily spend, and remaining allowances</td>
+          </tr>
+          <tr>
+            <td><code>/metrics</code></td>
+            <td>GET</td>
+            <td>Request counts, prompt tokens, completion tokens by model</td>
+          </tr>
+          <tr>
+            <td><code>/v1/chat/completions</code></td>
+            <td>POST</td>
+            <td>OpenAI-compatible chat completions proxy (stream + non-stream)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <footer>
+      <p>AI Sentinel &bull; Open-Source Zero-Dependency Proxy &bull; AI Sentinel</p>
+    </footer>
+  </div>
+</body>
+</html>

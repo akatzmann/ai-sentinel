@@ -1,0 +1,101 @@
+import os
+import time
+import json
+import subprocess
+import urllib.request
+import unittest
+
+class TestContainerIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.container_name = "test-ai-sentinel-verification"
+        cls.port = 28088  # Ephemeral verification port
+        cls.image_tag = "ai-sentinel:test"
+
+        # Step 1: Build the container image inside the worktree
+        print(f"\n[container-test] Building image {cls.image_tag}...")
+        build_cmd = ["podman", "build", "-t", cls.image_tag, "."]
+        subprocess.run(build_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        # Step 2: Remove any leftover container
+        subprocess.run(["podman", "rm", "-f", cls.container_name], stderr=subprocess.DEVNULL)
+
+        # Step 3: Run container with mock mode enabled
+        print(f"[container-test] Starting container on port {cls.port}...")
+        run_cmd = [
+            "podman", "run", "-d",
+            "--name", cls.container_name,
+            "-p", f"{cls.port}:8088",
+            "-e", "SENTINEL_DEFAULT_MOCK=true",
+            "-e", "SENTINEL_SESSION_BUDGET_USD=0.50",
+            cls.image_tag
+        ]
+        subprocess.run(run_cmd, check=True)
+
+        # Step 4: Wait for container to be ready
+        ready = False
+        url = f"http://127.0.0.1:{cls.port}/health"
+        for _ in range(30):
+            try:
+                with urllib.request.urlopen(url, timeout=1) as resp:
+                    if resp.status == 200:
+                        ready = True
+                        break
+            except Exception:
+                time.sleep(0.2)
+
+        if not ready:
+            logs = subprocess.run(["podman", "logs", cls.container_name], capture_output=True, text=True)
+            cls.tearDownClass()
+            raise RuntimeError(f"Container failed to respond within timeout. Logs:\n{logs.stdout}\n{logs.stderr}")
+
+    @classmethod
+    def tearDownClass(cls):
+        print(f"\n[container-test] Dismantling container {cls.container_name}...")
+        subprocess.run(["podman", "rm", "-f", cls.container_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def test_container_health(self):
+        url = f"http://127.0.0.1:{self.port}/health"
+        with urllib.request.urlopen(url) as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode())
+            self.assertEqual(data.get("status"), "healthy")
+
+    def test_container_mock_completion(self):
+        url = f"http://127.0.0.1:{self.port}/v1/chat/completions"
+        payload = {
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": "Container test ping"}],
+            "stream": False
+        }
+        headers = {"Content-Type": "application/json"}
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode())
+            self.assertEqual(data.get("object"), "chat.completion")
+            self.assertIn("mock", data["choices"][0]["message"]["content"].lower())
+
+    def test_container_budget_tracking(self):
+        # Post a mock completion first to ensure transaction is recorded
+        post_url = f"http://127.0.0.1:{self.port}/v1/chat/completions"
+        payload = {
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": "Budget check transaction"}],
+            "stream": False
+        }
+        headers = {"Content-Type": "application/json"}
+        req = urllib.request.Request(post_url, data=json.dumps(payload).encode(), headers=headers)
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # Now verify budget reflects recorded mock transaction
+        url = f"http://127.0.0.1:{self.port}/budget"
+        with urllib.request.urlopen(url) as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode())
+            self.assertEqual(data.get("session_budget_usd"), 0.50)
+            self.assertTrue(data.get("mock_transactions", 0) >= 1)
+
+if __name__ == '__main__':
+    unittest.main()
