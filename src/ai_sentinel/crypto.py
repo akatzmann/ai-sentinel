@@ -43,15 +43,21 @@ class FernetKeyManager:
         api_version: Optional[str] = None
     ) -> UpstreamConfig:
         """Resolves upstream configuration from explicit args, key files, or environment variables."""
-        resolved_key = api_key or os.getenv("UPSTREAM_API_KEY")
+        if api_key is not None:
+            resolved_key = api_key
+        else:
+            resolved_key = os.getenv("UPSTREAM_API_KEY")
         
-        if not resolved_key:
+        if resolved_key is None:
             target_file = key_file_path or os.getenv("SENTINEL_KEY_FILE", "/keys/oai_key.enc")
-            if os.path.exists(target_file):
-                resolved_key = self.decrypt_file(target_file)
-            elif os.path.exists(os.path.expanduser("~") + "/oai_key.enc"):
-                resolved_key = self.decrypt_file(os.path.expanduser("~") + "/oai_key.enc")
-            else:
+            try:
+                if target_file and os.path.exists(target_file):
+                    resolved_key = self.decrypt_file(target_file)
+                elif os.path.exists(os.path.expanduser("~") + "/oai_key.enc"):
+                    resolved_key = self.decrypt_file(os.path.expanduser("~") + "/oai_key.enc")
+                else:
+                    resolved_key = ""
+            except Exception:
                 resolved_key = ""
 
         resolved_endpoint = (

@@ -26,8 +26,5 @@ VOLUME ["/keys", "/data"]
 # Expose default proxy port
 EXPOSE 8088
 
-# Switch to non-root execution
-USER sentinel
-
 ENTRYPOINT ["python3", "-m", "ai_sentinel"]
 CMD ["--host", "0.0.0.0", "--port", "8088"]
