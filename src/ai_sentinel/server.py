@@ -287,6 +287,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
 
 class SentinelServer(ThreadingHTTPServer):
     """Threading HTTP Server holding configuration, spend ledger, and limiter state."""
+    allow_reuse_address = True
     
     def __init__(
         self,
