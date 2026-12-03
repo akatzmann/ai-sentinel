@@ -88,5 +88,40 @@ class TestCostLedger(unittest.TestCase):
         finally:
             low_rpm_ledger.close()
 
+    def test_embedding_model_pricing(self):
+        # 100,000 prompt tokens on text-embedding-3-large ($0.13 / 1M) = $0.013
+        cost_large = self.ledger.record(
+            model="text-embedding-3-large",
+            prompt_tokens=100_000,
+            completion_tokens=0,
+            is_mock=False,
+        )
+        self.assertAlmostEqual(cost_large, 0.013, places=6)
+
+        # 100,000 prompt tokens on text-embedding-3-small ($0.02 / 1M) = $0.002
+        cost_small = self.ledger.record(
+            model="text-embedding-3-small",
+            prompt_tokens=100_000,
+            completion_tokens=0,
+            is_mock=False,
+        )
+        self.assertAlmostEqual(cost_small, 0.002, places=6)
+
+    def test_mock_calls_do_not_consume_live_rpm_window(self):
+        low_rpm_ledger = CostLedger(
+            db_path=os.path.join(self.temp_dir.name, "mock_rpm_ledger.sqlite"),
+            max_rpm=2,
+        )
+        try:
+            for _ in range(5):
+                low_rpm_ledger.record("text-embedding-3-large", 25, 0, is_mock=True)
+            allowed, reason = low_rpm_ledger.check_allowance("text-embedding-3-large")
+            self.assertTrue(allowed, msg=f"Mock calls should not block live RPM: {reason}")
+            overview = low_rpm_ledger.get_budget_overview()
+            self.assertEqual(overview["mock_transactions"], 5)
+            self.assertEqual(overview["session_spend_usd"], 0.0)
+        finally:
+            low_rpm_ledger.close()
+
 if __name__ == '__main__':
     unittest.main()
