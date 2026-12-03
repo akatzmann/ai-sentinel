@@ -1,27 +1,39 @@
+---
+type: "Architecture Document"
+title: "Architecture: AI Sentinel Proxy"
+description: "System architecture, endpoints, and security invariants for the zero-dependency containerized AI Sentinel HTTP proxy."
+tags:
+  - architecture
+  - ai-sentinel
+  - proxy
+  - embeddings
+  - security
+---
+
 # Architecture: AI Sentinel Proxy
 
 ## Purpose
-The AI Sentinel is a zero-dependency, containerized HTTP reverse proxy designed to eliminate upstream API key leakage and protect users from runaway development token costs.
+The AI Sentinel is a zero-dependency, containerized HTTP reverse proxy designed to eliminate upstream API key leakage and protect users from runaway development token costs across both chat completions and embeddings.
 
 ## System Components
 
 ```mermaid
 flowchart TD
-    Client["Client Applications<br/>(Language Trainer, Pytest, Scripts)"]
+    Client["Client Applications<br/>(Language Trainer, Semantic Collapse Study, Pytest)"]
     Proxy["AI Sentinel Proxy (:8088)<br/>ThreadingHTTPServer"]
-    Crypto["Fernet Key Manager<br/>(Reads /keys/oai_key.enc :ro)"]
-    Budget["Budget Guard & Rate Limiter<br/>(30 RPM, $0.10/session)"]
+    Crypto["Fernet Key Manager<br/>(urlsafe_b64encode, /keys/oai_key.enc :ro)"]
+    Budget["Budget Guard & Rate Limiter<br/>(Live RPM + Session/Daily Ceilings)"]
     Ledger[("SQLite Ledger<br/>/data/sentinel_ledger.sqlite")]
     Upstream["Upstream Providers<br/>(Azure OpenAI, OpenAI, HuggingFace)"]
 
-    Client -->|HTTP /v1/chat/completions| Proxy
+    Client -->|"/v1/chat/completions & /v1/embeddings"| Proxy
     Proxy --> Crypto
     Proxy --> Budget
     Budget <--> Ledger
-    Proxy -->|Pass-Through SSE Stream| Upstream
+    Proxy -->|"Pass-Through SSE / JSON"| Upstream
 ```
 
-## Security Invariants
-1. **Upstream Key Isolation:** Decrypted key is held in RAM only and injected dynamically into upstream request headers. Clients only interact with localhost:8088 using mock/sentinel keys.
-2. **Fail-Closed Spend Protection:** Cumulative spending is tracked in SQLite WAL database. If session ceiling ($0.10) or daily ceiling ($1.00) is exceeded, upstream dispatch is blocked with HTTP 429.
-3. **Zero-Cost Mock Mode:** Requests with `X-Mock-Mode: true` are intercepted and answered with simulated completions with $0.00 spend.
+## Security & Operational Invariants
+1. **Upstream Key Isolation:** Decrypted key is held in RAM only (derived via RFC 4648 `base64.urlsafe_b64encode` for cross-version `cryptography` compatibility) and injected dynamically into upstream request headers. Clients only interact with `localhost:8088` using dummy keys.
+2. **Fail-Closed Spend Protection:** Cumulative live spending (chat + `text-embedding-3-large`/`small`) is tracked in SQLite WAL database. If session or daily ceilings are exceeded, upstream dispatch is blocked with HTTP 429 (`budget_limit`).
+3. **Zero-Cost Deterministic Mock Mode:** Requests with `X-Mock-Mode: true` (or `default_mock`) return simulated chat completions or SHA-256-seeded unit-normalized mock embedding vectors (3072/1536/custom dimensions) at `$0.00` spend without consuming the live RPM sliding window.
