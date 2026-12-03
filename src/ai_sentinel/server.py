@@ -1,12 +1,60 @@
+import hashlib
 import json
+import math
+import struct
 import time
 import uuid
 import re
 import urllib.request
 import urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Tuple
 from ai_sentinel.crypto import UpstreamConfig
+
+DEFAULT_EMBEDDING_DIMS: Dict[str, int] = {
+    "text-embedding-3-large": 3072,
+    "text-embedding-3-small": 1536,
+    "text-embedding-ada-002": 1536,
+}
+
+
+def build_upstream_target(
+    config: UpstreamConfig,
+    model: str,
+    endpoint_kind: str = "chat/completions",
+) -> Tuple[str, Dict[str, str]]:
+    """Builds the provider-specific upstream URL and auth headers."""
+    headers = {"Content-Type": "application/json"}
+    if config.provider == "azure":
+        url = (
+            f"{config.endpoint.rstrip('/')}/openai/deployments/{model}/{endpoint_kind}"
+            f"?api-version={config.api_version}"
+        )
+        headers["api-key"] = config.api_key
+    elif config.provider == "huggingface":
+        url = f"https://router.huggingface.co/v1/{endpoint_kind}"
+        headers["Authorization"] = f"Bearer {config.api_key}"
+    else:  # Standard OpenAI
+        url = f"{config.endpoint.rstrip('/')}/v1/{endpoint_kind}"
+        headers["Authorization"] = f"Bearer {config.api_key}"
+    return url, headers
+
+
+def _deterministic_mock_embedding(text: str, dimensions: int) -> List[float]:
+    """Generates a deterministic SHA-256-seeded unit-normalized float vector."""
+    seed = hashlib.sha256(text.encode("utf-8")).digest()
+    raw: List[float] = []
+    counter = 0
+    while len(raw) < dimensions:
+        block = hashlib.sha256(seed + struct.pack(">I", counter)).digest()
+        counter += 1
+        for offset in range(0, len(block), 4):
+            if len(raw) >= dimensions:
+                break
+            val_u32 = struct.unpack(">I", block[offset:offset + 4])[0]
+            raw.append((val_u32 / 2147483647.5) - 1.0)
+    norm = math.sqrt(sum(v * v for v in raw)) or 1.0
+    return [round(v / norm, 7) for v in raw]
 
 class SentinelRequestHandler(BaseHTTPRequestHandler):
     """HTTP Request Handler providing proxying, budget checks, and mock replaying."""
@@ -47,6 +95,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                 "status": "healthy",
                 "provider": self.server.upstream_config.provider,
                 "default_model": self.server.upstream_config.default_model,
+                "default_embedding_model": self.server.upstream_config.default_embedding_model,
                 "has_key": bool(self.server.upstream_config.api_key),
                 "timestamp": int(time.time())
             })
@@ -63,30 +112,46 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/v1/models":
+            seen: set[str] = set()
+            model_entries: List[Dict[str, str]] = []
+            for mid, owner in [
+                (self.server.upstream_config.default_model, "sentinel"),
+                (self.server.upstream_config.default_embedding_model, "sentinel"),
+                ("gpt-4o-mini", "system"),
+                ("gpt-4o", "system"),
+                ("text-embedding-3-large", "system"),
+                ("text-embedding-3-small", "system"),
+            ]:
+                if mid and mid not in seen:
+                    seen.add(mid)
+                    model_entries.append({"id": mid, "object": "model", "owned_by": owner})
             self.send_json_response(200, {
                 "object": "list",
-                "data": [
-                    {"id": self.server.upstream_config.default_model, "object": "model", "owned_by": "sentinel"},
-                    {"id": "gpt-4o-mini", "object": "model", "owned_by": "system"},
-                    {"id": "gpt-4o", "object": "model", "owned_by": "system"}
-                ]
+                "data": model_entries,
             })
             return
 
         self.send_json_response(404, {"error": {"message": f"Endpoint {path} not found"}})
 
     def do_POST(self) -> None:
-        """Route POST requests for chat completions."""
+        """Route POST requests for chat completions and embeddings."""
         path = self.path.split("?")[0]
         
-        # Match OpenAI or Azure format
+        # Match OpenAI, HuggingFace, or Azure format
+        azure_chat_match = re.match(r"^/openai/deployments/([^/]+)/chat/completions$", path)
+        azure_embed_match = re.match(r"^/openai/deployments/([^/]+)/embeddings$", path)
         is_chat = (
             path == "/v1/chat/completions"
             or path == "/hf/v1/chat/completions"
-            or bool(re.match(r"^/openai/deployments/[^/]+/chat/completions$", path))
+            or bool(azure_chat_match)
+        )
+        is_embeddings = (
+            path == "/v1/embeddings"
+            or path == "/hf/v1/embeddings"
+            or bool(azure_embed_match)
         )
 
-        if not is_chat:
+        if not is_chat and not is_embeddings:
             self.send_json_response(404, {"error": {"message": f"Endpoint {path} not found"}})
             return
 
@@ -104,10 +169,17 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         mock_header = self.headers.get("X-Mock-Mode", "").lower() == "true"
         is_mock = mock_header or self.server.default_mock
 
+        if is_embeddings:
+            if azure_embed_match and "model" not in body:
+                body["model"] = azure_embed_match.group(1)
+            model = body.get("model") or self.server.upstream_config.default_embedding_model
+            body["model"] = model
+            self._handle_embeddings_request(body, model, is_mock)
+            return
+
         # Extract model from path if Azure deployment
-        azure_match = re.match(r"^/openai/deployments/([^/]+)/chat/completions$", path)
-        if azure_match and "model" not in body:
-            body["model"] = azure_match.group(1)
+        if azure_chat_match and "model" not in body:
+            body["model"] = azure_chat_match.group(1)
 
         model = body.get("model", self.server.upstream_config.default_model)
         is_stream = bool(body.get("stream", False))
@@ -129,6 +201,107 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             return
 
         self.handle_upstream_proxy(body, is_stream)
+
+    def _normalize_embedding_inputs(self, raw_input: Any) -> Optional[List[str]]:
+        if isinstance(raw_input, str):
+            return [raw_input]
+        if isinstance(raw_input, list) and len(raw_input) > 0:
+            if all(isinstance(item, str) for item in raw_input):
+                return raw_input
+            if all(isinstance(item, list) for item in raw_input):
+                return [json.dumps(item) for item in raw_input]
+        return None
+
+    def _handle_embeddings_request(self, body: Dict[str, Any], model: str, is_mock: bool) -> None:
+        inputs = self._normalize_embedding_inputs(body.get("input"))
+        if inputs is None:
+            self.send_json_response(400, {
+                "error": {"message": "Field 'input' must be a string or a non-empty list of strings."}
+            })
+            return
+
+        allowed, reason = self.server.check_budget_allowance(model)
+        if not allowed:
+            self.send_json_response(429, {
+                "error": {
+                    "message": f"Rate limit or budget ceiling exceeded: {reason}",
+                    "type": "budget_exceeded_error",
+                    "code": "budget_limit"
+                }
+            })
+            return
+
+        if is_mock or not self.server.upstream_config.api_key:
+            self.handle_mock_embeddings(body, model, inputs)
+            return
+
+        self.handle_upstream_embeddings(body, model)
+
+    def handle_mock_embeddings(self, body: Dict[str, Any], model: str, inputs: List[str]) -> None:
+        """Generates deterministic unit-normalized mock embeddings at $0.00 cost."""
+        default_dim = DEFAULT_EMBEDDING_DIMS.get(model, 1536)
+        dims = body.get("dimensions", default_dim)
+        if not isinstance(dims, int) or dims <= 0:
+            self.send_json_response(400, {"error": {"message": "'dimensions' must be a positive integer."}})
+            return
+
+        prompt_tokens = sum(max(1, len(text.split())) for text in inputs)
+        self.server.record_transaction(
+            model=model,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=0,
+            is_mock=True,
+        )
+
+        data_items = [
+            {
+                "object": "embedding",
+                "index": idx,
+                "embedding": _deterministic_mock_embedding(f"{model}:{text}", dims),
+            }
+            for idx, text in enumerate(inputs)
+        ]
+        self.send_json_response(200, {
+            "object": "list",
+            "data": data_items,
+            "model": model,
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "total_tokens": prompt_tokens,
+            },
+        })
+
+    def handle_upstream_embeddings(self, body: Dict[str, Any], model: str) -> None:
+        """Dispatches an embeddings request upstream and records token usage."""
+        url, headers = build_upstream_target(self.server.upstream_config, model, endpoint_kind="embeddings")
+        req = urllib.request.Request(
+            url=url,
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                status = resp.status
+                data = json.loads(resp.read().decode("utf-8"))
+                usage = data.get("usage", {})
+                prompt_tokens = int(usage.get("prompt_tokens", usage.get("total_tokens", 0)) or 0)
+                self.server.record_transaction(
+                    model=model,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=0,
+                    is_mock=False,
+                )
+                self.send_json_response(status, data)
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            try:
+                err_data = json.loads(err_body)
+            except Exception:
+                err_data = {"error": {"message": err_body, "status": e.code}}
+            self.send_json_response(e.code, err_data)
+        except Exception as e:
+            self.send_json_response(502, {"error": {"message": f"Upstream embeddings proxy failure: {e}"}})
 
     def handle_mock_completion(self, body: Dict[str, Any], stream: bool) -> None:
         """Generates a realistic deterministic mock completion without upstream calls."""
@@ -216,20 +389,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         model = body.get("model", config.default_model)
 
         # Build Upstream URL and Headers
-        headers = {"Content-Type": "application/json"}
-        
-        if config.provider == "azure":
-            url = (
-                f"{config.endpoint.rstrip('/')}/openai/deployments/{model}/chat/completions"
-                f"?api-version={config.api_version}"
-            )
-            headers["api-key"] = config.api_key
-        elif config.provider == "huggingface":
-            url = "https://router.huggingface.co/v1/chat/completions"
-            headers["Authorization"] = f"Bearer {config.api_key}"
-        else:  # Standard OpenAI
-            url = f"{config.endpoint.rstrip('/')}/v1/chat/completions"
-            headers["Authorization"] = f"Bearer {config.api_key}"
+        url, headers = build_upstream_target(config, model, endpoint_kind="chat/completions")
 
         req = urllib.request.Request(
             url=url,

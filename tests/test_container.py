@@ -97,5 +97,24 @@ class TestContainerIntegration(unittest.TestCase):
             self.assertEqual(data.get("session_budget_usd"), 0.50)
             self.assertTrue(data.get("mock_transactions", 0) >= 1)
 
+    def test_container_mock_embeddings(self):
+        url = f"http://127.0.0.1:{self.port}/v1/embeddings"
+        payload = {
+            "model": "text-embedding-3-large",
+            "input": ["container embedding one", "container embedding two"],
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            data = json.loads(resp.read().decode())
+            self.assertEqual(data.get("object"), "list")
+            self.assertEqual(data.get("model"), "text-embedding-3-large")
+            self.assertEqual(len(data.get("data", [])), 2)
+            self.assertEqual(len(data["data"][0]["embedding"]), 3072)
+
 if __name__ == '__main__':
     unittest.main()

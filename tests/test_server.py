@@ -1,11 +1,12 @@
 import json
+import math
 import time
 import threading
 import urllib.request
 import urllib.error
 import unittest
 from ai_sentinel.crypto import UpstreamConfig
-from ai_sentinel.server import create_server
+from ai_sentinel.server import create_server, build_upstream_target
 
 class TestSentinelServer(unittest.TestCase):
     @classmethod
@@ -103,6 +104,99 @@ class TestSentinelServer(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             data = json.loads(resp.read().decode())
             self.assertEqual(data.get("object"), "chat.completion")
+
+    def test_health_and_models_expose_embedding_models(self):
+        with urllib.request.urlopen(f"http://{self.host}:{self.port}/health") as resp:
+            health = json.loads(resp.read().decode())
+            self.assertEqual(health.get("default_embedding_model"), "text-embedding-3-large")
+
+        with urllib.request.urlopen(f"http://{self.host}:{self.port}/v1/models") as resp:
+            models = json.loads(resp.read().decode())
+            ids = {m["id"] for m in models.get("data", [])}
+            self.assertIn("text-embedding-3-large", ids)
+            self.assertIn("text-embedding-3-small", ids)
+
+    def test_mock_embeddings_single_and_batch_invariants(self):
+        url = f"http://{self.host}:{self.port}/v1/embeddings"
+        headers = {"Content-Type": "application/json", "X-Mock-Mode": "true"}
+
+        # Single string -> default 3072 dims for text-embedding-3-large
+        payload1 = {"model": "text-embedding-3-large", "input": "semantic collapse"}
+        req1 = urllib.request.Request(url, data=json.dumps(payload1).encode(), headers=headers)
+        with urllib.request.urlopen(req1) as resp:
+            self.assertEqual(resp.status, 200)
+            data1 = json.loads(resp.read().decode())
+        self.assertEqual(data1["object"], "list")
+        self.assertEqual(data1["model"], "text-embedding-3-large")
+        self.assertEqual(len(data1["data"]), 1)
+        vec1 = data1["data"][0]["embedding"]
+        self.assertEqual(len(vec1), 3072)
+        norm1 = math.sqrt(sum(v * v for v in vec1))
+        self.assertAlmostEqual(norm1, 1.0, places=5)
+
+        # Batch with text-embedding-3-small (1536 dims)
+        payload2 = {"model": "text-embedding-3-small", "input": ["semantic collapse", "scarcity"]}
+        req2 = urllib.request.Request(url, data=json.dumps(payload2).encode(), headers=headers)
+        with urllib.request.urlopen(req2) as resp:
+            data2 = json.loads(resp.read().decode())
+        self.assertEqual(len(data2["data"]), 2)
+        self.assertEqual(len(data2["data"][0]["embedding"]), 1536)
+        self.assertEqual(data2["data"][1]["index"], 1)
+        self.assertNotEqual(data2["data"][0]["embedding"], data2["data"][1]["embedding"])
+
+        # Custom dimensions + exact determinism
+        payload3 = {"model": "text-embedding-3-large", "input": "semantic collapse", "dimensions": 128}
+        req3a = urllib.request.Request(url, data=json.dumps(payload3).encode(), headers=headers)
+        req3b = urllib.request.Request(url, data=json.dumps(payload3).encode(), headers=headers)
+        with urllib.request.urlopen(req3a) as r3a, urllib.request.urlopen(req3b) as r3b:
+            v3a = json.loads(r3a.read().decode())["data"][0]["embedding"]
+            v3b = json.loads(r3b.read().decode())["data"][0]["embedding"]
+        self.assertEqual(len(v3a), 128)
+        self.assertEqual(v3a, v3b)
+        self.assertAlmostEqual(math.sqrt(sum(v * v for v in v3a)), 1.0, places=5)
+
+    def test_embeddings_azure_hf_routes_and_invalid_input(self):
+        headers = {"Content-Type": "application/json", "X-Mock-Mode": "true"}
+
+        # Azure deployment route extracts model from path
+        azure_url = f"http://{self.host}:{self.port}/openai/deployments/text-embedding-3-small/embeddings"
+        req = urllib.request.Request(azure_url, data=json.dumps({"input": "azure embed"}).encode(), headers=headers)
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read().decode())
+            self.assertEqual(data["model"], "text-embedding-3-small")
+            self.assertEqual(len(data["data"][0]["embedding"]), 1536)
+
+        # HuggingFace route
+        hf_url = f"http://{self.host}:{self.port}/hf/v1/embeddings"
+        req_hf = urllib.request.Request(hf_url, data=json.dumps({"input": "hf embed"}).encode(), headers=headers)
+        with urllib.request.urlopen(req_hf) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # Missing input -> HTTP 400
+        bad_req = urllib.request.Request(
+            f"http://{self.host}:{self.port}/v1/embeddings",
+            data=json.dumps({"model": "text-embedding-3-large"}).encode(),
+            headers=headers,
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(bad_req)
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_provider_upstream_url_routing_for_embeddings(self):
+        azure_cfg = UpstreamConfig(api_key="k1", endpoint="https://myaz.openai.azure.com/", provider="azure", api_version="2024-12-01-preview")
+        url, hdrs = build_upstream_target(azure_cfg, "text-embedding-3-large", endpoint_kind="embeddings")
+        self.assertEqual(url, "https://myaz.openai.azure.com/openai/deployments/text-embedding-3-large/embeddings?api-version=2024-12-01-preview")
+        self.assertEqual(hdrs["api-key"], "k1")
+
+        oai_cfg = UpstreamConfig(api_key="k2", endpoint="https://api.openai.com", provider="openai")
+        url, hdrs = build_upstream_target(oai_cfg, "text-embedding-3-large", endpoint_kind="embeddings")
+        self.assertEqual(url, "https://api.openai.com/v1/embeddings")
+        self.assertEqual(hdrs["Authorization"], "Bearer k2")
+
+        hf_cfg = UpstreamConfig(api_key="k3", endpoint="", provider="huggingface")
+        url, hdrs = build_upstream_target(hf_cfg, "BAAI/bge-large-en-v1.5", endpoint_kind="embeddings")
+        self.assertEqual(url, "https://router.huggingface.co/v1/embeddings")
+        self.assertEqual(hdrs["Authorization"], "Bearer k3")
 
 if __name__ == '__main__':
     unittest.main()
