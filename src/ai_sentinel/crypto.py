@@ -12,6 +12,7 @@ class UpstreamConfig:
     endpoint: str
     provider: str = "azure"  # "azure", "openai", or "huggingface"
     default_model: str = "gpt-4o-mini"
+    default_embedding_model: str = "text-embedding-3-large"
     api_version: str = "2024-12-01-preview"
 
 class FernetKeyManager:
@@ -19,7 +20,8 @@ class FernetKeyManager:
     
     def __init__(self, fernet_key: bytes = DEFAULT_FERNET_KEY):
         self.fernet_key = fernet_key
-        self.cipher = Fernet(base64.b64encode(self.fernet_key))
+        self.encoded_key = base64.urlsafe_b64encode(self.fernet_key)
+        self.cipher = Fernet(self.encoded_key)
 
     def decrypt_bytes(self, enc_bytes: bytes) -> str:
         """Decrypts raw Fernet encrypted bytes into a plaintext string."""
@@ -40,6 +42,7 @@ class FernetKeyManager:
         endpoint: Optional[str] = None,
         provider: Optional[str] = None,
         default_model: Optional[str] = None,
+        default_embedding_model: Optional[str] = None,
         api_version: Optional[str] = None
     ) -> UpstreamConfig:
         """Resolves upstream configuration from explicit args, key files, or environment variables."""
@@ -67,6 +70,9 @@ class FernetKeyManager:
         )
         resolved_provider = provider or os.getenv("UPSTREAM_PROVIDER", "azure")
         resolved_model = default_model or os.getenv("DEFAULT_MODEL", "gpt-4o-mini")
+        resolved_embedding_model = default_embedding_model or os.getenv(
+            "DEFAULT_EMBEDDING_MODEL", "text-embedding-3-large"
+        )
         resolved_version = api_version or os.getenv("AZURE_API_VERSION", "2024-12-01-preview")
 
         return UpstreamConfig(
@@ -74,5 +80,6 @@ class FernetKeyManager:
             endpoint=resolved_endpoint,
             provider=resolved_provider,
             default_model=resolved_model,
+            default_embedding_model=resolved_embedding_model,
             api_version=resolved_version
         )

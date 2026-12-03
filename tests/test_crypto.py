@@ -8,7 +8,7 @@ from ai_sentinel.crypto import FernetKeyManager, UpstreamConfig
 class TestFernetKeyManager(unittest.TestCase):
     def setUp(self):
         self.raw_key = b'0123456789abcdef0123456789abcdef'
-        self.fernet = Fernet(base64.b64encode(self.raw_key))
+        self.fernet = Fernet(base64.urlsafe_b64encode(self.raw_key))
         self.test_secret = "sk-test-secret-azure-openai-key-12345"
         self.encrypted_bytes = self.fernet.encrypt(self.test_secret.encode('latin1'))
 
@@ -47,6 +47,35 @@ class TestFernetKeyManager(unittest.TestCase):
         self.assertEqual(config.endpoint, "https://example.openai.azure.com/")
         self.assertEqual(config.provider, "azure")
         self.assertEqual(config.default_model, "gpt-4o-mini")
+        self.assertEqual(config.default_embedding_model, "text-embedding-3-large")
+
+    def test_urlsafe_fernet_key_derivation_and_cross_decrypt(self):
+        manager = FernetKeyManager(fernet_key=self.raw_key)
+        urlsafe_fernet = Fernet(base64.urlsafe_b64encode(self.raw_key))
+        token = urlsafe_fernet.encrypt(self.test_secret.encode("latin1"))
+        self.assertEqual(manager.decrypt_bytes(token), self.test_secret)
+        # Ensure encoded key uses urlsafe base64 alphabet (no '+' or '/')
+        self.assertNotIn(b"+", manager.encoded_key)
+        self.assertNotIn(b"/", manager.encoded_key)
+
+    def test_default_embedding_model_env_and_explicit_override(self):
+        manager = FernetKeyManager(fernet_key=self.raw_key)
+        prev = os.environ.get("DEFAULT_EMBEDDING_MODEL")
+        try:
+            os.environ["DEFAULT_EMBEDDING_MODEL"] = "text-embedding-3-small"
+            cfg_env = manager.resolve_upstream_config(api_key=self.test_secret)
+            self.assertEqual(cfg_env.default_embedding_model, "text-embedding-3-small")
+
+            cfg_explicit = manager.resolve_upstream_config(
+                api_key=self.test_secret,
+                default_embedding_model="custom-embed-deploy",
+            )
+            self.assertEqual(cfg_explicit.default_embedding_model, "custom-embed-deploy")
+        finally:
+            if prev is None:
+                os.environ.pop("DEFAULT_EMBEDDING_MODEL", None)
+            else:
+                os.environ["DEFAULT_EMBEDDING_MODEL"] = prev
 
 if __name__ == '__main__':
     unittest.main()
