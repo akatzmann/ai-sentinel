@@ -198,5 +198,62 @@ class TestSentinelServer(unittest.TestCase):
         self.assertEqual(url, "https://router.huggingface.co/v1/embeddings")
         self.assertEqual(hdrs["Authorization"], "Bearer k3")
 
+    def test_root_index_and_openapi_parity_and_liveness(self):
+        # 1. Root JSON discovery index
+        with urllib.request.urlopen(f"http://{self.host}:{self.port}/") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("application/json", resp.headers.get("Content-Type", ""))
+            root_data = json.loads(resp.read().decode())
+
+        self.assertEqual(root_data.get("service"), "ai-sentinel")
+        self.assertEqual(root_data.get("docs"), "/docs")
+        self.assertEqual(root_data.get("openapi"), "/openapi.json")
+        self.assertEqual(root_data.get("provider"), "azure")
+        self.assertEqual(root_data.get("default_model"), "gpt-4o-mini")
+        self.assertEqual(root_data.get("default_embedding_model"), "text-embedding-3-large")
+        self.assertTrue(len(root_data.get("endpoints", [])) >= 10)
+
+        # 2. OpenAPI 3.1.0 schema
+        with urllib.request.urlopen(f"http://{self.host}:{self.port}/openapi.json") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("application/json", resp.headers.get("Content-Type", ""))
+            spec = json.loads(resp.read().decode())
+
+        self.assertEqual(spec.get("openapi"), "3.1.0")
+        self.assertEqual(spec.get("info", {}).get("title"), "AI Sentinel Proxy API")
+        self.assertIn("XMockMode", spec.get("components", {}).get("parameters", {}))
+        self.assertIn("ChatCompletionRequest", spec.get("components", {}).get("schemas", {}))
+        self.assertIn("EmbeddingRequest", spec.get("components", {}).get("schemas", {}))
+
+        # 3. Exact (method, path) parity invariant between GET / and GET /openapi.json
+        root_pairs = {(ep["method"].upper(), ep["path"]) for ep in root_data["endpoints"]}
+        openapi_pairs = set()
+        for path, ops in spec.get("paths", {}).items():
+            for method in ops:
+                if method.lower() in {"get", "post", "put", "delete", "patch", "options"}:
+                    openapi_pairs.add((method.upper(), path))
+        self.assertEqual(root_pairs, openapi_pairs)
+
+        # 4. Liveness oracle: every documented GET route responds HTTP 200
+        for method, path in sorted(openapi_pairs):
+            if method == "GET" and "{" not in path:
+                with urllib.request.urlopen(f"http://{self.host}:{self.port}{path}") as resp:
+                    self.assertEqual(resp.status, 200, f"Documented GET {path} did not return 200")
+
+    def test_docs_html_is_offline_and_readable(self):
+        for docs_path in ("/docs", "/docs/"):
+            with urllib.request.urlopen(f"http://{self.host}:{self.port}{docs_path}") as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+                self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                html = resp.read().decode("utf-8")
+
+            self.assertIn("<!DOCTYPE html>", html)
+            self.assertIn("/openapi.json", html)
+            self.assertIn("X-Mock-Mode", html)
+            # Zero external CDN script/stylesheet references
+            self.assertNotIn("https://", html)
+            self.assertNotIn("http://", html)
+
 if __name__ == '__main__':
     unittest.main()

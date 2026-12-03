@@ -134,6 +134,9 @@ curl -X POST http://localhost:8088/v1/chat/completions \
 
 ## Endpoints
 
+- `GET /`: Compact JSON discovery index listing all routes and links to `/docs` and `/openapi.json`.
+- `GET /openapi.json`: Machine-readable OpenAPI 3.1.0 specification covering all endpoints, schemas, and `X-Mock-Mode`.
+- `GET /docs`: Self-contained offline HTML API reference (zero CDN fetches) with safe mock-by-default interactive "Try it" execution.
 - `POST /v1/chat/completions`: Standard OpenAI chat completions endpoint (streaming + non-streaming).
 - `POST /hf/v1/chat/completions`: Hugging Face router chat completions endpoint.
 - `POST /openai/deployments/{deployment}/chat/completions`: Azure OpenAI compatible chat endpoint.

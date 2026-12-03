@@ -9,7 +9,9 @@ import urllib.request
 import urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Optional, Dict, Any, List, Tuple
+from ai_sentinel import __version__
 from ai_sentinel.crypto import UpstreamConfig
+from ai_sentinel.openapi import build_openapi_spec, build_root_index, render_docs_html
 
 DEFAULT_EMBEDDING_DIMS: Dict[str, int] = {
     "text-embedding-3-large": 3072,
@@ -78,6 +80,17 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def send_html_response(self, status_code: int, html: str) -> None:
+        """Helper to send an HTML response with security headers."""
+        payload = html.encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_OPTIONS(self) -> None:
         """Handle CORS pre-flight requests."""
         self.send_response(204)
@@ -87,8 +100,37 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        """Route GET requests for health, budget, and metrics."""
+        """Route GET requests for discovery, docs, health, budget, metrics, and models."""
         path = self.path.split("?")[0]
+        cfg = self.server.upstream_config
+
+        if path == "/":
+            self.send_json_response(
+                200,
+                build_root_index(
+                    version=__version__,
+                    provider=cfg.provider,
+                    default_model=cfg.default_model,
+                    default_embedding_model=cfg.default_embedding_model,
+                ),
+            )
+            return
+
+        if path == "/openapi.json":
+            self.send_json_response(
+                200,
+                build_openapi_spec(
+                    version=__version__,
+                    provider=cfg.provider,
+                    default_model=cfg.default_model,
+                    default_embedding_model=cfg.default_embedding_model,
+                ),
+            )
+            return
+
+        if path in ("/docs", "/docs/"):
+            self.send_html_response(200, render_docs_html(__version__))
+            return
         
         if path == "/health":
             self.send_json_response(200, {
