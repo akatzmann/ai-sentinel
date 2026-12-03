@@ -10,6 +10,8 @@ MODEL_PRICING = {
     "gpt-4.1-mini": {"prompt": 0.15, "completion": 0.60},
     "gpt-4o": {"prompt": 2.50, "completion": 10.00},
     "gpt-4-turbo": {"prompt": 10.00, "completion": 30.00},
+    "text-embedding-3-large": {"prompt": 0.13, "completion": 0.0},
+    "text-embedding-3-small": {"prompt": 0.02, "completion": 0.0},
     "default": {"prompt": 0.20, "completion": 0.80}
 }
 
@@ -86,7 +88,8 @@ class CostLedger:
         total_tokens = prompt_tokens + completion_tokens
 
         with self.lock:
-            self.request_timestamps.append(now)
+            if not is_mock:
+                self.request_timestamps.append(now)
             # Prune timestamps older than 60 seconds
             cutoff = now - 60.0
             self.request_timestamps = [t for t in self.request_timestamps if t >= cutoff]
