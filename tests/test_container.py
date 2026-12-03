@@ -116,5 +116,27 @@ class TestContainerIntegration(unittest.TestCase):
             self.assertEqual(len(data.get("data", [])), 2)
             self.assertEqual(len(data["data"][0]["embedding"]), 3072)
 
+    def test_container_discovery_openapi_and_docs(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/") as resp:
+            self.assertEqual(resp.status, 200)
+            root_data = json.loads(resp.read().decode())
+            self.assertEqual(root_data.get("service"), "ai-sentinel")
+            self.assertEqual(root_data.get("docs"), "/docs")
+            self.assertEqual(root_data.get("openapi"), "/openapi.json")
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/openapi.json") as resp:
+            self.assertEqual(resp.status, 200)
+            spec = json.loads(resp.read().decode())
+            self.assertEqual(spec.get("openapi"), "3.1.0")
+            self.assertIn("/v1/chat/completions", spec.get("paths", {}))
+            self.assertIn("/v1/embeddings", spec.get("paths", {}))
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/docs") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+            html = resp.read().decode("utf-8")
+            self.assertIn("/openapi.json", html)
+            self.assertNotIn("https://", html)
+
 if __name__ == '__main__':
     unittest.main()
