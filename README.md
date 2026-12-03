@@ -110,18 +110,23 @@ curl -X POST http://localhost:8088/v1/chat/completions \
 | `SENTINEL_DEFAULT_MOCK` | `false` | When `true`, forces mock responses for all calls |
 | `UPSTREAM_PROVIDER` | `azure` | `azure`, `openai`, or `huggingface` |
 | `UPSTREAM_ENDPOINT` | Azure Sweden | Upstream base URL |
-| `DEFAULT_MODEL` | `gpt-4o-mini` | Default model when not explicitly passed |
+| `DEFAULT_MODEL` | `gpt-4o-mini` | Default chat model when not explicitly passed |
+| `DEFAULT_EMBEDDING_MODEL` | `text-embedding-3-large` | Default embedding model when not explicitly passed |
 
 ---
 
 ## Endpoints
 
 - `POST /v1/chat/completions`: Standard OpenAI chat completions endpoint (streaming + non-streaming).
+- `POST /hf/v1/chat/completions`: Hugging Face router chat completions endpoint.
 - `POST /openai/deployments/{deployment}/chat/completions`: Azure OpenAI compatible chat endpoint.
-- `GET /health`: Health probe reporting provider, key status, and timestamp.
+- `POST /v1/embeddings`: Standard OpenAI embeddings endpoint (single string or batch list, deterministic unit-normalized vectors in mock mode).
+- `POST /hf/v1/embeddings`: Hugging Face router embeddings endpoint.
+- `POST /openai/deployments/{deployment}/embeddings`: Azure OpenAI compatible embeddings endpoint.
+- `GET /health`: Health probe reporting provider, default chat/embedding models, key status, and timestamp.
 - `GET /budget`: Budget status with session spend, daily spend, remaining limits, and transaction counts.
 - `GET /metrics`: Detailed token metrics and transaction counts grouped by model.
-- `GET /v1/models`: OpenAI-compatible model listing.
+- `GET /v1/models`: OpenAI-compatible model listing (chat and embedding models).
 
 ---
 
