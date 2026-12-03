@@ -20,7 +20,24 @@ AI Sentinel is a containerized, lightweight HTTP proxy designed to eliminate ups
 
 ## Quick Start (Podman / Docker)
 
-### 1. Build Container Image
+### Recommended: Lifecycle Script (`./start.sh`)
+```bash
+# Show all subcommands and flags (start, stop, replace, build, status, logs, --daemon/--foreground)
+./start.sh help
+
+# Rebuild and replace running container with default settings ($HOME/oai_key.enc, 127.0.0.1:8088)
+./start.sh replace --build
+
+# Launch with higher research-pilot ceilings
+./start.sh replace --session-budget 5.00 --daily-budget 10.00 --max-rpm 300
+
+# Inspect health + budget or stop cleanly
+./start.sh status
+./start.sh stop
+```
+
+### Manual Container Commands
+#### 1. Build Container Image
 ```bash
 podman build -t ai-sentinel:latest .
 ```
