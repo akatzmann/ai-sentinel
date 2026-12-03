@@ -99,3 +99,18 @@ The repository SHALL provide an executable `start.sh` script supporting `start`,
 #### Scenario: Dry-run emits exact container invocation without executing
 - **WHEN** `./start.sh start --dry-run --foreground --model gpt-6.1-sol --session-budget 5.00 --max-rpm 300 --mock` is executed
 - **THEN** it exits 0 and prints the exact container run command with `--rm`, `DEFAULT_MODEL=gpt-6.1-sol`, `SENTINEL_SESSION_BUDGET_USD=5.00`, `SENTINEL_RATE_LIMIT_RPM=300`, and no `-d` flag
+
+### Requirement: Self-Documenting OpenAPI Specification, Root Index, and Offline Docs UI
+The system SHALL expose `GET /`, `GET /openapi.json`, and `GET /docs` (including `/docs/`) generated from a single stdlib route catalog with zero external runtime or CDN dependencies.
+
+#### Scenario: Root endpoint returns compact discovery index
+- **WHEN** a GET request is sent to `/`
+- **THEN** the sentinel SHALL return HTTP 200 JSON containing `service`, `version`, `provider`, `default_model`, `default_embedding_model`, `docs` (`"/docs"`), `openapi` (`"/openapi.json"`), and an `endpoints` list matching every route documented in `/openapi.json`
+
+#### Scenario: OpenAPI endpoint returns valid OpenAPI 3.1 schema
+- **WHEN** a GET request is sent to `/openapi.json`
+- **THEN** the sentinel SHALL return HTTP 200 JSON with `openapi: "3.1.0"`, `info`, `tags`, `components`, and `paths` covering all discovery, observability, chat completion, and embedding routes including `X-Mock-Mode` and active runtime default models
+
+#### Scenario: Docs endpoint serves offline interactive HTML reference
+- **WHEN** a GET request is sent to `/docs` or `/docs/`
+- **THEN** the sentinel SHALL return HTTP 200 `text/html; charset=utf-8` containing a self-contained browser UI that fetches `/openapi.json`, makes zero external CDN script/stylesheet references, and defaults `X-Mock-Mode: true` on interactive `POST` requests
