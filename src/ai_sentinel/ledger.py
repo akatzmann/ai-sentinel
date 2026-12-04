@@ -1,19 +1,100 @@
+import json
 import os
+import sys
 import time
 import sqlite3
 import threading
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Optional, Tuple
 
-# Default pricing per million tokens in USD
-MODEL_PRICING = {
-    "gpt-4o-mini": {"prompt": 0.15, "completion": 0.60},
-    "gpt-4.1-mini": {"prompt": 0.15, "completion": 0.60},
-    "gpt-4o": {"prompt": 2.50, "completion": 10.00},
-    "gpt-4-turbo": {"prompt": 10.00, "completion": 30.00},
-    "text-embedding-3-large": {"prompt": 0.13, "completion": 0.0},
-    "text-embedding-3-small": {"prompt": 0.02, "completion": 0.0},
-    "default": {"prompt": 0.20, "completion": 0.80}
+# Default pricing per million tokens in USD (OpenAI / Azure Global Standard)
+MODEL_PRICING: Dict[str, Dict[str, float]] = {
+    # GPT-6 family
+    "gpt-6.1-sol": {"prompt": 2.00, "cached_prompt": 0.10, "completion": 10.00},
+    "gpt-6.1": {"prompt": 2.00, "cached_prompt": 0.10, "completion": 10.00},
+    # GPT-5.4 family
+    "gpt-5.4": {"prompt": 2.50, "cached_prompt": 0.25, "completion": 15.00},
+    "gpt-5.4-mini": {"prompt": 0.75, "cached_prompt": 0.075, "completion": 4.50},
+    "gpt-5.4-nano": {"prompt": 0.20, "cached_prompt": 0.02, "completion": 1.25},
+    # GPT-5 family
+    "gpt-5.2": {"prompt": 1.75, "cached_prompt": 0.175, "completion": 14.00},
+    "gpt-5.1": {"prompt": 1.25, "cached_prompt": 0.125, "completion": 10.00},
+    "gpt-5": {"prompt": 1.25, "cached_prompt": 0.125, "completion": 10.00},
+    "gpt-5-mini": {"prompt": 0.25, "cached_prompt": 0.025, "completion": 2.00},
+    "gpt-5-nano": {"prompt": 0.05, "cached_prompt": 0.005, "completion": 0.40},
+    # GPT-4.1 family
+    "gpt-4.1": {"prompt": 2.00, "cached_prompt": 0.50, "completion": 8.00},
+    "gpt-4.1-mini": {"prompt": 0.40, "cached_prompt": 0.10, "completion": 1.60},
+    "gpt-4.1-nano": {"prompt": 0.10, "cached_prompt": 0.025, "completion": 0.50},
+    # GPT-4o / legacy family
+    "gpt-4o": {"prompt": 2.50, "cached_prompt": 1.25, "completion": 10.00},
+    "gpt-4o-mini": {"prompt": 0.15, "cached_prompt": 0.075, "completion": 0.60},
+    "gpt-4-turbo": {"prompt": 10.00, "cached_prompt": 10.00, "completion": 30.00},
+    # Embeddings
+    "text-embedding-3-large": {"prompt": 0.13, "cached_prompt": 0.13, "completion": 0.0},
+    "text-embedding-3-small": {"prompt": 0.02, "cached_prompt": 0.02, "completion": 0.0},
+    "text-embedding-ada-002": {"prompt": 0.10, "cached_prompt": 0.10, "completion": 0.0},
+    # Conservative fail-closed default for unrecognized models
+    "default": {"prompt": 2.50, "cached_prompt": 2.50, "completion": 15.00},
 }
+
+
+def _load_pricing_overrides(raw_json: Optional[str]) -> Dict[str, Dict[str, float]]:
+    """Parses optional SENTINEL_MODEL_PRICING_JSON overrides."""
+    if not raw_json:
+        return {}
+    try:
+        parsed = json.loads(raw_json)
+    except Exception as exc:
+        print(f"[ai-sentinel] Warning: ignoring invalid SENTINEL_MODEL_PRICING_JSON: {exc}", file=sys.stderr)
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    overrides: Dict[str, Dict[str, float]] = {}
+    for model_name, rates in parsed.items():
+        if not isinstance(model_name, str) or not isinstance(rates, dict):
+            continue
+        if "prompt" not in rates or "completion" not in rates:
+            continue
+        try:
+            prompt_rate = float(rates["prompt"])
+            completion_rate = float(rates["completion"])
+            cached_rate = float(rates.get("cached_prompt", prompt_rate))
+        except (TypeError, ValueError):
+            continue
+        overrides[model_name.strip().lower()] = {
+            "prompt": prompt_rate,
+            "cached_prompt": cached_rate,
+            "completion": completion_rate,
+        }
+    return overrides
+
+
+def resolve_model_pricing(
+    model: str,
+    pricing_table: Optional[Dict[str, Dict[str, float]]] = None,
+) -> Tuple[Dict[str, float], bool]:
+    """Resolves pricing for a model via exact match, provider-stripped match, or longest boundary prefix.
+
+    Returns (rates_dict, used_default_fallback).
+    """
+    table = pricing_table or MODEL_PRICING
+    normalized = (model or "").strip().lower()
+    candidates = [normalized]
+    if "/" in normalized:
+        candidates.append(normalized.rsplit("/", 1)[-1])
+
+    for cand in candidates:
+        if cand in table and cand != "default":
+            return table[cand], False
+
+    # Longest boundary prefix match (e.g., gpt-5.4-nano-2026-08-01 -> gpt-5.4-nano, not gpt-5.4)
+    keys_by_len = sorted((k for k in table if k != "default"), key=len, reverse=True)
+    for cand in candidates:
+        for key in keys_by_len:
+            if cand.startswith(f"{key}-") or cand.startswith(f"{key}:") or cand.startswith(f"{key}_"):
+                return table[key], False
+
+    return table.get("default", MODEL_PRICING["default"]), True
 
 class CostLedger:
     """Persistent SQLite ledger tracking token metrics, spend limits, and rate limiting."""
@@ -29,6 +110,11 @@ class CostLedger:
         self.session_budget_usd = float(os.getenv("SENTINEL_SESSION_BUDGET_USD", session_budget_usd))
         self.daily_budget_usd = float(os.getenv("SENTINEL_DAILY_BUDGET_USD", daily_budget_usd))
         self.max_rpm = int(os.getenv("SENTINEL_RATE_LIMIT_RPM", max_rpm))
+
+        # Effective pricing table (defaults + optional SENTINEL_MODEL_PRICING_JSON override)
+        self.pricing_table: Dict[str, Dict[str, float]] = dict(MODEL_PRICING)
+        self.pricing_table.update(_load_pricing_overrides(os.getenv("SENTINEL_MODEL_PRICING_JSON")))
+        self._warned_unknown_models: set[str] = set()
 
         # Session start timestamp and in-memory rate tracker
         self.session_start = time.time()
@@ -70,21 +156,51 @@ class CostLedger:
         """No persistent connection held; nothing to close explicitly."""
         pass
 
-    def calculate_cost(self, model: str, prompt_tokens: int, completion_tokens: int, is_mock: bool) -> float:
-        """Calculates USD cost based on token counts and model pricing."""
+    def calculate_cost(
+        self,
+        model: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        is_mock: bool,
+        cached_tokens: int = 0,
+    ) -> float:
+        """Calculates USD cost based on token counts, cached prompt tokens, and model pricing."""
         if is_mock:
             return 0.0
 
-        pricing = MODEL_PRICING.get(model, MODEL_PRICING["default"])
-        cost = (prompt_tokens * pricing["prompt"] / 1_000_000.0) + (
-            completion_tokens * pricing["completion"] / 1_000_000.0
+        pricing, used_default = resolve_model_pricing(model, self.pricing_table)
+        if used_default and model and model not in self._warned_unknown_models:
+            self._warned_unknown_models.add(model)
+            print(
+                f"[ai-sentinel] Warning: unknown model '{model}'; using conservative default pricing "
+                f"(${pricing['prompt']:.2f}/${pricing['completion']:.2f} per 1M tokens)",
+                file=sys.stderr,
+            )
+
+        safe_prompt = max(0, int(prompt_tokens or 0))
+        safe_cached = max(0, min(int(cached_tokens or 0), safe_prompt))
+        uncached_prompt = safe_prompt - safe_cached
+        safe_completion = max(0, int(completion_tokens or 0))
+        cached_rate = pricing.get("cached_prompt", pricing["prompt"])
+
+        cost = (
+            (uncached_prompt * pricing["prompt"] / 1_000_000.0)
+            + (safe_cached * cached_rate / 1_000_000.0)
+            + (safe_completion * pricing["completion"] / 1_000_000.0)
         )
         return round(cost, 8)
 
-    def record(self, model: str, prompt_tokens: int, completion_tokens: int, is_mock: bool = False) -> float:
+    def record(
+        self,
+        model: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        is_mock: bool = False,
+        cached_tokens: int = 0,
+    ) -> float:
         """Records a completed transaction in the ledger."""
         now = time.time()
-        cost = self.calculate_cost(model, prompt_tokens, completion_tokens, is_mock)
+        cost = self.calculate_cost(model, prompt_tokens, completion_tokens, is_mock, cached_tokens=cached_tokens)
         total_tokens = prompt_tokens + completion_tokens
 
         with self.lock:

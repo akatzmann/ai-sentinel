@@ -1,7 +1,10 @@
+import io
+import json
 import os
 import tempfile
 import unittest
-from ai_sentinel.ledger import CostLedger
+from unittest.mock import patch
+from ai_sentinel.ledger import CostLedger, resolve_model_pricing
 
 class TestCostLedger(unittest.TestCase):
     def setUp(self):
@@ -122,6 +125,97 @@ class TestCostLedger(unittest.TestCase):
             self.assertEqual(overview["session_spend_usd"], 0.0)
         finally:
             low_rpm_ledger.close()
+
+    def test_current_model_pricing_rates(self):
+        # Verify updated OpenAI/Azure Global Standard rates (1M prompt + 1M completion)
+        expected = {
+            "gpt-6.1-sol": 2.00 + 10.00,
+            "gpt-5.4": 2.50 + 15.00,
+            "gpt-5.4-mini": 0.75 + 4.50,
+            "gpt-5.4-nano": 0.20 + 1.25,
+            "gpt-5-mini": 0.25 + 2.00,
+            "gpt-5-nano": 0.05 + 0.40,
+            "gpt-4.1-mini": 0.40 + 1.60,
+        }
+        for model, expected_cost in expected.items():
+            cost = self.ledger.calculate_cost(model, 1_000_000, 1_000_000, is_mock=False)
+            self.assertAlmostEqual(cost, expected_cost, places=6, msg=f"Unexpected cost for {model}")
+
+    def test_longest_boundary_prefix_and_provider_strip_resolution(self):
+        # Versioned snapshot must match gpt-5.4-nano, NOT gpt-5.4
+        nano_rates, used_default = resolve_model_pricing("gpt-5.4-nano-2026-08-01")
+        self.assertFalse(used_default)
+        self.assertEqual(nano_rates["prompt"], 0.20)
+        self.assertEqual(nano_rates["completion"], 1.25)
+
+        # Provider prefix stripped (e.g., openai/gpt-6.1-sol)
+        sol_rates, used_default = resolve_model_pricing("openai/gpt-6.1-sol")
+        self.assertFalse(used_default)
+        self.assertEqual(sol_rates["prompt"], 2.00)
+        self.assertEqual(sol_rates["completion"], 10.00)
+
+        # Azure/date suffix with colon or underscore boundary
+        mini_rates, used_default = resolve_model_pricing("gpt-4.1-mini:2025-04-14")
+        self.assertFalse(used_default)
+        self.assertEqual(mini_rates["prompt"], 0.40)
+
+    def test_unknown_model_uses_conservative_default_and_warns_once(self):
+        stderr_buf = io.StringIO()
+        with patch("sys.stderr", stderr_buf):
+            cost1 = self.ledger.calculate_cost("unknown-frontier-model", 1_000_000, 1_000_000, is_mock=False)
+            cost2 = self.ledger.calculate_cost("unknown-frontier-model", 1_000_000, 1_000_000, is_mock=False)
+        # Conservative fail-closed default: $2.50 prompt + $15.00 completion
+        self.assertAlmostEqual(cost1, 17.50, places=6)
+        self.assertAlmostEqual(cost2, 17.50, places=6)
+        self.assertEqual(stderr_buf.getvalue().count("unknown-frontier-model"), 1)
+
+    def test_cached_prompt_tokens_discount_and_clamping(self):
+        # gpt-5.4-nano: prompt $0.20/1M, cached_prompt $0.02/1M, completion $1.25/1M
+        # 100k prompt (80k cached, 20k uncached) + 10k completion:
+        # (20k * 0.20 + 80k * 0.02 + 10k * 1.25) / 1M = (0.004 + 0.0016 + 0.0125) = 0.0181
+        cost = self.ledger.calculate_cost(
+            model="gpt-5.4-nano",
+            prompt_tokens=100_000,
+            completion_tokens=10_000,
+            is_mock=False,
+            cached_tokens=80_000,
+        )
+        self.assertAlmostEqual(cost, 0.0181, places=6)
+
+        # Clamping when cached_tokens exceeds prompt_tokens
+        clamped = self.ledger.calculate_cost(
+            model="gpt-5.4-nano",
+            prompt_tokens=100_000,
+            completion_tokens=0,
+            is_mock=False,
+            cached_tokens=250_000,
+        )
+        self.assertAlmostEqual(clamped, 0.002, places=6)
+
+    def test_env_pricing_json_override(self):
+        override = json.dumps({
+            "gpt-6.1-sol": {"prompt": 2.40, "cached_prompt": 0.12, "completion": 12.00},
+            "custom-eu-model": {"prompt": 1.00, "completion": 4.00},
+        })
+        with patch.dict(os.environ, {"SENTINEL_MODEL_PRICING_JSON": override}):
+            override_ledger = CostLedger(
+                db_path=os.path.join(self.temp_dir.name, "override_ledger.sqlite"),
+            )
+            try:
+                # 500k prompt (200k cached) + 100k completion on overridden gpt-6.1-sol:
+                # (300k * 2.40 + 200k * 0.12 + 100k * 12.00) / 1M = 0.72 + 0.024 + 1.20 = 1.944
+                sol_cost = override_ledger.calculate_cost(
+                    "gpt-6.1-sol", 500_000, 100_000, is_mock=False, cached_tokens=200_000
+                )
+                self.assertAlmostEqual(sol_cost, 1.944, places=6)
+
+                # Custom model without explicit cached_prompt defaults cached rate to prompt rate
+                custom_cost = override_ledger.calculate_cost(
+                    "custom-eu-model", 100_000, 50_000, is_mock=False, cached_tokens=50_000
+                )
+                self.assertAlmostEqual(custom_cost, 0.30, places=6)
+            finally:
+                override_ledger.close()
 
 if __name__ == '__main__':
     unittest.main()

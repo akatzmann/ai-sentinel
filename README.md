@@ -129,6 +129,16 @@ curl -X POST http://localhost:8088/v1/chat/completions \
 | `UPSTREAM_ENDPOINT` | Azure Sweden | Upstream base URL |
 | `DEFAULT_MODEL` | `gpt-4o-mini` | Default chat model when not explicitly passed |
 | `DEFAULT_EMBEDDING_MODEL` | `text-embedding-3-large` | Default embedding model when not explicitly passed |
+| `SENTINEL_MODEL_PRICING_JSON` | *(unset)* | Optional JSON overrides for per-model USD/1M rates (`prompt`, `cached_prompt`, `completion`), e.g. for Azure regional Data Zones |
+
+### Model Pricing & Prompt Cache Accounting
+- Built-in pricing uses OpenAI / Azure Global Standard USD per 1M token rates for GPT-6.1 (`gpt-6.1-sol`), GPT-5.4 (`gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`), GPT-5, GPT-4.1, GPT-4o, and embedding models (`text-embedding-3-large`, `text-embedding-3-small`, `text-embedding-ada-002`).
+- Versioned snapshots and provider-prefixed model names resolve via longest boundary prefix matching (for example, `gpt-5.4-nano-2026-08-01` -> `gpt-5.4-nano`, `openai/gpt-6.1-sol` -> `gpt-6.1-sol`). Unrecognized models log a one-time warning and use a conservative fail-closed default (`$2.50` prompt / `$15.00` completion per 1M tokens).
+- Live responses returning `usage.prompt_tokens_details.cached_tokens` automatically apply cached-input discounts.
+- To adjust rates for Azure regional Data Zones or custom deployments without rebuilding, pass `SENTINEL_MODEL_PRICING_JSON`, for example:
+  ```bash
+  SENTINEL_MODEL_PRICING_JSON='{"gpt-6.1-sol":{"prompt":2.40,"cached_prompt":0.12,"completion":12.00}}'
+  ```
 
 ---
 

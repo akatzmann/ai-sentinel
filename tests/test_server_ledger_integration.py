@@ -185,5 +185,80 @@ class TestServerLedgerIntegration(unittest.TestCase):
             upstream.server_close()
             live_ledger.close()
 
+    def test_6_live_chat_proxy_applies_cached_prompt_token_discount(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class FakeChatUpstream(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0))
+                _ = self.rfile.read(length)
+                resp_payload = json.dumps({
+                    "id": "chatcmpl-live-cached",
+                    "object": "chat.completion",
+                    "model": "gpt-5.4-nano",
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {
+                        "prompt_tokens": 100_000,
+                        "completion_tokens": 10_000,
+                        "total_tokens": 110_000,
+                        "prompt_tokens_details": {"cached_tokens": 80_000},
+                    },
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_payload)))
+                self.end_headers()
+                self.wfile.write(resp_payload)
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), FakeChatUpstream)
+        upstream_port = upstream.server_address[1]
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+
+        live_ledger = CostLedger(
+            db_path=f"{self.temp_dir.name}/live_chat_cached.sqlite",
+            session_budget_usd=1.00,
+            daily_budget_usd=2.00,
+            max_rpm=30,
+        )
+        live_cfg = UpstreamConfig(
+            api_key="sk-live-secret",
+            endpoint=f"http://127.0.0.1:{upstream_port}",
+            provider="openai",
+            default_model="gpt-5.4-nano",
+        )
+        proxy = create_server(host="127.0.0.1", port=0, upstream_config=live_cfg, ledger=live_ledger, default_mock=False)
+        proxy_port = proxy.server_address[1]
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{proxy_port}/v1/chat/completions",
+                data=json.dumps({
+                    "model": "gpt-5.4-nano",
+                    "messages": [{"role": "user", "content": "ping"}],
+                }).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req) as resp:
+                self.assertEqual(resp.status, 200)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/budget") as resp:
+                budget = json.loads(resp.read().decode())
+            # (20k * $0.20 + 80k * $0.02 + 10k * $1.25) / 1M = $0.0181
+            self.assertAlmostEqual(budget["session_spend_usd"], 0.0181, places=6)
+            self.assertEqual(budget["live_transactions"], 1)
+        finally:
+            proxy.shutdown()
+            proxy.server_close()
+            upstream.shutdown()
+            upstream.server_close()
+            live_ledger.close()
+
 if __name__ == '__main__':
     unittest.main()

@@ -447,11 +447,14 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                     resp_bytes = resp.read()
                     data = json.loads(resp_bytes.decode('utf-8'))
                     usage = data.get("usage", {})
+                    prompt_details = usage.get("prompt_tokens_details") or {}
+                    cached_tokens = int(prompt_details.get("cached_tokens", 0) or 0)
                     self.server.record_transaction(
                         model=model,
                         prompt_tokens=usage.get("prompt_tokens", 0),
                         completion_tokens=usage.get("completion_tokens", 0),
-                        is_mock=False
+                        is_mock=False,
+                        cached_tokens=cached_tokens,
                     )
                     self.send_json_response(status, data)
                 else:
@@ -514,11 +517,18 @@ class SentinelServer(ThreadingHTTPServer):
         model: str,
         prompt_tokens: int,
         completion_tokens: int,
-        is_mock: bool
+        is_mock: bool,
+        cached_tokens: int = 0,
     ) -> None:
         """Records token usage and calculated spend in the ledger."""
         if self.ledger:
-            self.ledger.record(model, prompt_tokens, completion_tokens, is_mock)
+            self.ledger.record(
+                model,
+                prompt_tokens,
+                completion_tokens,
+                is_mock,
+                cached_tokens=cached_tokens,
+            )
 
     def get_budget_status(self) -> Dict[str, Any]:
         """Returns budget overview."""
