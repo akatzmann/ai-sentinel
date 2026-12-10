@@ -166,6 +166,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                 "default_model": self.server.upstream_config.default_model,
                 "default_embedding_model": self.server.upstream_config.default_embedding_model,
                 "multi_tenant": self.server.multi_tenant,
+                "default_mock": self.server.default_mock,
                 "has_key": bool(self.server.upstream_config.api_key),
                 "timestamp": int(time.time())
             })
@@ -175,8 +176,21 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             token_record = None
             if self.server.multi_tenant:
                 raw_token = extract_client_token(self.headers)
-                if raw_token:
+                if raw_token is not None:
                     token_record = self.server.authenticate_client_token(raw_token)
+                    if token_record is None:
+                        self.send_json_response(
+                            401,
+                            {
+                                "error": {
+                                    "message": "Invalid or revoked client token.",
+                                    "type": "authentication_error",
+                                    "code": "invalid_api_key",
+                                }
+                            },
+                            extra_headers={"WWW-Authenticate": "Bearer"},
+                        )
+                        return
             budget_data = self.server.get_budget_status(token_record=token_record)
             self.send_json_response(200, budget_data)
             return
@@ -236,7 +250,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             raw_token = extract_client_token(self.headers)
             if raw_token:
                 token_record = self.server.authenticate_client_token(raw_token)
-            if not self.server.default_mock and token_record is None:
+            if not self.server.allow_unauth_mock and token_record is None:
                 self.send_json_response(
                     401,
                     {
@@ -586,11 +600,13 @@ class SentinelServer(ThreadingHTTPServer):
         ledger: Optional[Any] = None,
         default_mock: bool = False,
         multi_tenant: Optional[bool] = None,
+        allow_unauth_mock: Optional[bool] = None,
     ):
         super().__init__(server_address, SentinelRequestHandler)
         self.upstream_config = upstream_config
         self.ledger = ledger
         self.default_mock = default_mock
+        self.allow_unauth_mock = bool(default_mock) if allow_unauth_mock is None else bool(allow_unauth_mock)
         if multi_tenant is None:
             self.multi_tenant = bool(getattr(ledger, "multi_tenant", False))
         else:
@@ -652,7 +668,15 @@ def create_server(
     ledger: Optional[Any] = None,
     default_mock: bool = False,
     multi_tenant: Optional[bool] = None,
+    allow_unauth_mock: Optional[bool] = None,
 ) -> SentinelServer:
     """Factory creating and configuring the SentinelServer."""
     cfg = upstream_config or UpstreamConfig(api_key="", endpoint="", provider="azure")
-    return SentinelServer((host, port), cfg, ledger, default_mock, multi_tenant=multi_tenant)
+    return SentinelServer(
+        (host, port),
+        cfg,
+        ledger,
+        default_mock,
+        multi_tenant=multi_tenant,
+        allow_unauth_mock=allow_unauth_mock,
+    )

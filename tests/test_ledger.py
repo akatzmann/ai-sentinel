@@ -512,6 +512,52 @@ class TestMultiTenantThreeGateBudget(unittest.TestCase):
         finally:
             ledger.close()
 
+    def test_explicit_constructor_args_override_env_and_validate_inputs(self):
+        with patch.dict(
+            os.environ,
+            {
+                "SENTINEL_SESSION_BUDGET_USD": "0.10",
+                "SENTINEL_DAILY_BUDGET_USD": "1.00",
+                "SENTINEL_RATE_LIMIT_RPM": "5",
+            },
+        ):
+            ledger = CostLedger(
+                db_path=self.db_path,
+                session_budget_usd=3.00,
+                daily_budget_usd=7.00,
+                max_rpm=120,
+            )
+            try:
+                self.assertEqual(ledger.session_budget_usd, 3.00)
+                self.assertEqual(ledger.daily_budget_usd, 7.00)
+                self.assertEqual(ledger.max_daily_budget_usd, 7.00)
+                self.assertEqual(ledger.max_rpm, 120)
+            finally:
+                ledger.close()
+
+        # Empty env var falls back cleanly to defaults instead of crashing float("")
+        with patch.dict(
+            os.environ,
+            {
+                "SENTINEL_SESSION_BUDGET_USD": "   ",
+                "SENTINEL_DAILY_BUDGET_USD": "",
+                "SENTINEL_RATE_LIMIT_RPM": "",
+            },
+        ):
+            ledger_empty = CostLedger(db_path=self.db_path)
+            try:
+                self.assertEqual(ledger_empty.session_budget_usd, 0.10)
+                self.assertEqual(ledger_empty.daily_budget_usd, 1.00)
+                self.assertEqual(ledger_empty.max_rpm, 30)
+            finally:
+                ledger_empty.close()
+
+        # Negative budget or RPM rejected
+        with self.assertRaises(ValueError):
+            CostLedger(db_path=self.db_path, daily_budget_usd=-0.50)
+        with self.assertRaises(ValueError):
+            CostLedger(db_path=self.db_path, max_rpm=-1)
+
 
 if __name__ == '__main__':
     unittest.main()

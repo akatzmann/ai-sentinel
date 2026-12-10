@@ -398,6 +398,64 @@ class TestMultiTenantProxyAuthIntegration(unittest.TestCase):
             self.assertEqual(scoped["token"]["scope"], "custom")
             self.assertAlmostEqual(scoped["token"]["daily_remaining_usd"], 3.00, places=4)
 
+        # Explicit invalid token on GET /budget returns HTTP 401 (does not silently mask bad credentials)
+        bad_budget_req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/budget",
+            headers={"Authorization": "Bearer sk-snt-definitely-invalid"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx_bad:
+            urllib.request.urlopen(bad_budget_req)
+        self.assertEqual(ctx_bad.exception.code, 401)
+
+    def test_hf_and_azure_routes_enforce_auth_and_attribute_token_id(self):
+        t_app = self.ledger.create_token("multi-route-app")
+        for path, body in (
+            ("/hf/v1/chat/completions", {"messages": [{"role": "user", "content": "hf"}]}),
+            ("/hf/v1/embeddings", {"input": ["hf"]}),
+            ("/openai/deployments/gpt-4o-mini/chat/completions", {"messages": [{"role": "user", "content": "az"}]}),
+            ("/openai/deployments/text-embedding-3-small/embeddings", {"input": ["az"]}),
+        ):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._post(path, body, {"X-Mock-Mode": "true"})
+            self.assertEqual(ctx.exception.code, 401)
+
+            with self._post(path, body, {"api-key": t_app["token"], "X-Mock-Mode": "true"}) as resp:
+                self.assertEqual(resp.status, 200)
+
+        metrics = self.ledger.get_metrics_overview()
+        by_label = {item["label"]: item for item in metrics["tokens"]}
+        self.assertEqual(by_label["multi-route-app"]["requests"], 4)
+
+    def test_missing_key_fallback_mock_still_enforces_401_when_unauth_mock_not_explicit(self):
+        fallback_server = create_server(
+            host="127.0.0.1",
+            port=0,
+            upstream_config=UpstreamConfig(api_key="", endpoint="", provider="azure"),
+            ledger=self.ledger,
+            default_mock=True,
+            multi_tenant=True,
+            allow_unauth_mock=False,
+        )
+        fb_port = fallback_server.server_address[1]
+        threading.Thread(target=fallback_server.serve_forever, daemon=True).start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{fb_port}/health") as resp:
+                health = json.loads(resp.read().decode())
+                self.assertIs(health.get("multi_tenant"), True)
+                self.assertIs(health.get("default_mock"), True)
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{fb_port}/v1/chat/completions",
+                data=json.dumps({"messages": [{"role": "user", "content": "must fail closed"}]}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req)
+            self.assertEqual(ctx.exception.code, 401)
+        finally:
+            fallback_server.shutdown()
+            fallback_server.server_close()
+
     def test_server_level_default_mock_stays_open_even_with_multi_tenant(self):
         mock_server = create_server(
             host="127.0.0.1",

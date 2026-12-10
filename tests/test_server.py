@@ -233,6 +233,18 @@ class TestSentinelServer(unittest.TestCase):
         self.assertIn("ApiKeyAuth", sec_schemes)
         self.assertIn("401", spec["paths"]["/v1/chat/completions"]["post"]["responses"])
         self.assertIn("401", spec["paths"]["/v1/embeddings"]["post"]["responses"])
+        self.assertIn("401", spec["paths"]["/budget"]["get"]["responses"])
+        budget_props = spec["components"]["schemas"]["BudgetResponse"]["properties"]
+        for field in (
+            "session_remaining_usd",
+            "daily_remaining_usd",
+            "global_daily_remaining_usd",
+            "total_transactions",
+            "live_transactions",
+            "token",
+        ):
+            self.assertIn(field, budget_props)
+        self.assertIn("TokenBudgetSummary", spec["components"]["schemas"])
         self.assertIn("ChatCompletionRequest", spec.get("components", {}).get("schemas", {}))
         self.assertIn("EmbeddingRequest", spec.get("components", {}).get("schemas", {}))
 
@@ -262,6 +274,8 @@ class TestSentinelServer(unittest.TestCase):
             self.assertIn("<!DOCTYPE html>", html)
             self.assertIn("/openapi.json", html)
             self.assertIn("X-Mock-Mode", html)
+            self.assertIn("sentinel-token-input", html)
+            self.assertIn("multi_tenant", html)
             # Zero external CDN script/stylesheet references
             self.assertNotIn("https://", html)
             self.assertNotIn("http://", html)

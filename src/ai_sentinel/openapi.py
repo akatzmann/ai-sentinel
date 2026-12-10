@@ -268,7 +268,11 @@ def build_openapi_spec(
             }
         }
         if r["method"] == "POST":
-            op["security"] = [{"BearerAuth": []}, {"ApiKeyAuth": []}]
+            op["security"] = (
+                [{"BearerAuth": []}, {"ApiKeyAuth": []}]
+                if multi_tenant
+                else [{}, {"BearerAuth": []}, {"ApiKeyAuth": []}]
+            )
             responses["400"] = {
                 "description": "Malformed JSON or invalid request fields.",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}},
@@ -283,6 +287,12 @@ def build_openapi_spec(
             }
             responses["502"] = {
                 "description": "Upstream provider transport failure.",
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}},
+            }
+        elif r["path"] == "/budget":
+            op["security"] = [{}, {"BearerAuth": []}, {"ApiKeyAuth": []}]
+            responses["401"] = {
+                "description": "Invalid or revoked client token supplied when --multi-tenant is enabled.",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}},
             }
         op["responses"] = responses
@@ -374,8 +384,23 @@ def build_openapi_spec(
                         "default_model": {"type": "string", "example": default_model},
                         "default_embedding_model": {"type": "string", "example": default_embedding_model},
                         "multi_tenant": {"type": "boolean", "example": bool(multi_tenant)},
+                        "default_mock": {"type": "boolean"},
                         "has_key": {"type": "boolean"},
                         "timestamp": {"type": "integer"},
+                    },
+                },
+                "TokenBudgetSummary": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string"},
+                        "prefix": {"type": "string"},
+                        "scope": {"type": "string", "enum": ["shared", "custom"]},
+                        "daily_spend_usd": {"type": "number"},
+                        "daily_budget_usd": {"type": ["number", "null"]},
+                        "daily_remaining_usd": {"type": ["number", "null"]},
+                        "session_spend_usd": {"type": "number"},
+                        "session_budget_usd": {"type": ["number", "null"]},
+                        "session_remaining_usd": {"type": ["number", "null"]},
                     },
                 },
                 "BudgetResponse": {
@@ -383,16 +408,21 @@ def build_openapi_spec(
                     "properties": {
                         "session_spend_usd": {"type": "number"},
                         "session_budget_usd": {"type": "number"},
+                        "session_remaining_usd": {"type": "number"},
                         "daily_spend_usd": {"type": "number"},
                         "daily_budget_usd": {"type": "number"},
+                        "daily_remaining_usd": {"type": "number"},
+                        "max_rpm": {"type": "integer"},
+                        "total_transactions": {"type": "integer"},
+                        "mock_transactions": {"type": "integer"},
+                        "live_transactions": {"type": "integer"},
+                        "multi_tenant": {"type": "boolean"},
                         "max_daily_budget_usd": {"type": "number"},
                         "max_session_budget_usd": {"type": ["number", "null"]},
-                        "shared_daily_spend_usd": {"type": "number"},
+                        "global_daily_remaining_usd": {"type": "number"},
                         "shared_session_spend_usd": {"type": "number"},
-                        "multi_tenant": {"type": "boolean"},
-                        "max_rpm": {"type": "integer"},
-                        "mock_transactions": {"type": "integer"},
-                        "token": {"type": "object"},
+                        "shared_daily_spend_usd": {"type": "number"},
+                        "token": {"$ref": "#/components/schemas/TokenBudgetSummary"},
                     },
                 },
                 "MetricsResponse": {
@@ -733,6 +763,14 @@ _DOCS_HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
     <p id="api-desc" class="subtitle">Loading OpenAPI 3.1.0 specification...</p>
     <div id="meta-bar" class="meta-bar"></div>
+    <div class="meta-bar" style="align-items:center;">
+      <label for="sentinel-token-input"><strong>Client Token:</strong></label>
+      <select id="sentinel-auth-mode" style="padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:0.82rem;">
+        <option value="bearer">Authorization: Bearer</option>
+        <option value="api-key">api-key (Azure)</option>
+      </select>
+      <input id="sentinel-token-input" type="password" placeholder="Optional sk-snt-... token (for --multi-tenant)" style="flex:1;min-width:220px;padding:5px 9px;border:1px solid var(--border);border-radius:6px;font-family:var(--mono);font-size:0.82rem;">
+    </div>
   </header>
   <main id="routes-root"></main>
 </div>
@@ -740,6 +778,15 @@ _DOCS_HTML_TEMPLATE = """<!DOCTYPE html>
 (async function () {
   const root = document.getElementById("routes-root");
   const metaBar = document.getElementById("meta-bar");
+  const tokenInput = document.getElementById("sentinel-token-input");
+  const authMode = document.getElementById("sentinel-auth-mode");
+  const curlRefreshers = [];
+
+  function triggerCurlRefresh() {
+    curlRefreshers.forEach((fn) => fn());
+  }
+  tokenInput.addEventListener("input", triggerCurlRefresh);
+  authMode.addEventListener("change", triggerCurlRefresh);
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -770,6 +817,7 @@ _DOCS_HTML_TEMPLATE = """<!DOCTYPE html>
     ["Provider", rt.provider || "unknown"],
     ["Default chat", rt.default_model || "n/a"],
     ["Default embedding", rt.default_embedding_model || "n/a"],
+    ["Multi-tenant", rt.multi_tenant ? "enabled" : "disabled"],
   ].forEach(([label, val]) => {
     const item = el("span", "meta-item");
     item.appendChild(document.createTextNode(label + ": "));
@@ -855,10 +903,27 @@ _DOCS_HTML_TEMPLATE = """<!DOCTYPE html>
       }
 
       const curlPre = el("pre", "code");
+      const supportsAuth = method === "POST" || path === "/budget";
+      function applyAuthHeader(headersObj) {
+        const tok = (tokenInput.value || "").trim();
+        if (!supportsAuth || !tok) return;
+        if (authMode.value === "api-key") {
+          headersObj["api-key"] = tok;
+        } else {
+          headersObj["Authorization"] = "Bearer " + tok;
+        }
+      }
       function refreshCurl() {
         const target = window.location.origin + resolvePath();
         const parts = ["curl -sS"];
         if (method !== "GET") parts.push("-X " + method);
+        if (supportsAuth && ((tokenInput.value || "").trim() || (rt.multi_tenant && method === "POST"))) {
+          if (authMode.value === "api-key") {
+            parts.push('-H "api-key: $SENTINEL_TOKEN"');
+          } else {
+            parts.push('-H "Authorization: Bearer $SENTINEL_TOKEN"');
+          }
+        }
         if (payloadArea) parts.push('-H "Content-Type: application/json"');
         if (mockBox && mockBox.checked) parts.push('-H "X-Mock-Mode: true"');
         if (payloadArea) parts.push("-d '" + payloadArea.value.replace(/\\s+/g, " ").trim() + "'");
@@ -866,6 +931,7 @@ _DOCS_HTML_TEMPLATE = """<!DOCTYPE html>
         curlPre.textContent = parts.join(" ");
       }
       refreshCurl();
+      curlRefreshers.push(refreshCurl);
       paramInputs.forEach((inp) => inp.addEventListener("input", refreshCurl));
       if (mockBox) mockBox.addEventListener("change", refreshCurl);
       if (payloadArea) payloadArea.addEventListener("input", refreshCurl);
@@ -886,6 +952,7 @@ _DOCS_HTML_TEMPLATE = """<!DOCTYPE html>
         const target = resolvePath();
         const headers = {};
         const opts = { method, headers };
+        applyAuthHeader(headers);
         if (payloadArea) {
           headers["Content-Type"] = "application/json";
           opts.body = payloadArea.value;
