@@ -17,6 +17,9 @@ KEY_FILE="${SENTINEL_KEY_FILE:-${HOME}/oai_key.enc}"
 DATA_VOLUME="${SENTINEL_DATA_VOLUME:-ai_sentinel_data}"
 SESSION_BUDGET="${SENTINEL_SESSION_BUDGET_USD:-0.25}"
 DAILY_BUDGET="${SENTINEL_DAILY_BUDGET_USD:-2.00}"
+MAX_DAILY_BUDGET="${SENTINEL_MAX_DAILY_BUDGET_USD:-}"
+MAX_SESSION_BUDGET="${SENTINEL_MAX_SESSION_BUDGET_USD:-}"
+MULTI_TENANT="${SENTINEL_MULTI_TENANT:-false}"
 MAX_RPM="${SENTINEL_RATE_LIMIT_RPM:-30}"
 DEFAULT_MODEL="${DEFAULT_MODEL:-gpt-6.1-sol}"
 DEFAULT_EMBEDDING_MODEL="${DEFAULT_EMBEDDING_MODEL:-text-embedding-3-large}"
@@ -28,6 +31,7 @@ DO_BUILD=0
 MOCK_MODE=0
 DRY_RUN=0
 FOLLOW_LOGS=0
+TOKEN_ARGS=()
 
 usage() {
   cat <<'EOF'
@@ -40,6 +44,7 @@ Commands:
   build                 Build the container image from Containerfile
   status                Show container state plus /health and /budget output
   logs                  Show container logs (pass -f / --follow to stream)
+  token <action>        Manage persistent client tokens (create | list | set | revoke)
   help                  Show this help message
 
 Options:
@@ -47,6 +52,7 @@ Options:
       --foreground, --no-daemon Run container attached in foreground
       --build                  Build image before start/replace
       --mock                   Enable SENTINEL_DEFAULT_MOCK=true (no key file required)
+      --multi-tenant           Enable SENTINEL_MULTI_TENANT=true (require registered client tokens)
       --dry-run                Print container commands without executing them
       --runtime <bin>          Container runtime: podman or docker (auto-detected)
       --image <tag>            Container image tag (default: ai-sentinel:latest)
@@ -57,6 +63,8 @@ Options:
       --volume <name>          Persistent /data volume (default: ai_sentinel_data)
       --session-budget <usd>   SENTINEL_SESSION_BUDGET_USD (default: 0.25)
       --daily-budget <usd>     SENTINEL_DAILY_BUDGET_USD (default: 2.00)
+      --max-daily-budget <usd> SENTINEL_MAX_DAILY_BUDGET_USD (global hard ceiling across all tokens)
+      --max-session-budget <usd> SENTINEL_MAX_SESSION_BUDGET_USD (optional global session ceiling)
       --max-rpm <n>            SENTINEL_RATE_LIMIT_RPM (default: 30)
       --model <id>             DEFAULT_MODEL (default: gpt-6.1-sol)
       --embedding-model <id>   DEFAULT_EMBEDDING_MODEL (default: text-embedding-3-large)
@@ -67,7 +75,11 @@ Options:
 
 Examples:
   ./start.sh replace --build
-  ./start.sh replace --session-budget 5.00 --daily-budget 10.00 --max-rpm 300
+  ./start.sh replace --multi-tenant --daily-budget 2.00 --max-daily-budget 5.00
+  ./start.sh token create app-alpha
+  ./start.sh token create heavy-app --daily 5.00
+  ./start.sh token list
+  ./start.sh token revoke app-alpha
   ./start.sh start --foreground --mock
   ./start.sh status
   ./start.sh stop
@@ -99,8 +111,25 @@ run_cmd() {
 
 # Parse command and options in any order
 while [[ $# -gt 0 ]]; do
+  if [[ "$COMMAND" == "token" ]]; then
+    case "$1" in
+      --dry-run)
+        DRY_RUN=1; shift ;;
+      --runtime)
+        RUNTIME="${2:?Missing value for --runtime}"; shift 2 ;;
+      --image)
+        IMAGE="${2:?Missing value for --image}"; shift 2 ;;
+      --name)
+        CONTAINER_NAME="${2:?Missing value for --name}"; shift 2 ;;
+      --volume)
+        DATA_VOLUME="${2:?Missing value for --volume}"; shift 2 ;;
+      *)
+        TOKEN_ARGS+=("$1"); shift ;;
+    esac
+    continue
+  fi
   case "$1" in
-    start|stop|replace|restart|build|status|logs|help)
+    start|stop|replace|restart|build|status|logs|token|help)
       if [[ -z "$COMMAND" ]]; then
         COMMAND="$1"
       else
@@ -130,6 +159,8 @@ while [[ $# -gt 0 ]]; do
       DO_BUILD=1; shift ;;
     --mock)
       MOCK_MODE=1; shift ;;
+    --multi-tenant)
+      MULTI_TENANT="true"; shift ;;
     --dry-run)
       DRY_RUN=1; shift ;;
     -f|--follow)
@@ -152,6 +183,10 @@ while [[ $# -gt 0 ]]; do
       SESSION_BUDGET="${2:?Missing value for --session-budget}"; shift 2 ;;
     --daily-budget)
       DAILY_BUDGET="${2:?Missing value for --daily-budget}"; shift 2 ;;
+    --max-daily-budget)
+      MAX_DAILY_BUDGET="${2:?Missing value for --max-daily-budget}"; shift 2 ;;
+    --max-session-budget)
+      MAX_SESSION_BUDGET="${2:?Missing value for --max-session-budget}"; shift 2 ;;
     --max-rpm)
       MAX_RPM="${2:?Missing value for --max-rpm}"; shift 2 ;;
     --model)
@@ -240,6 +275,17 @@ do_start() {
   if [[ -n "$UPSTREAM_ENDPOINT" ]]; then
     args+=(-e "UPSTREAM_ENDPOINT=${UPSTREAM_ENDPOINT}")
   fi
+  case "${MULTI_TENANT,,}" in
+    1|true|yes)
+      args+=(-e "SENTINEL_MULTI_TENANT=true")
+      ;;
+  esac
+  if [[ -n "$MAX_DAILY_BUDGET" ]]; then
+    args+=(-e "SENTINEL_MAX_DAILY_BUDGET_USD=${MAX_DAILY_BUDGET}")
+  fi
+  if [[ -n "$MAX_SESSION_BUDGET" ]]; then
+    args+=(-e "SENTINEL_MAX_SESSION_BUDGET_USD=${MAX_SESSION_BUDGET}")
+  fi
 
   args+=("$IMAGE")
 
@@ -293,6 +339,16 @@ for path in ('/health', '/budget'):
       run_cmd "$RT" logs -f "$CONTAINER_NAME"
     else
       run_cmd "$RT" logs "$CONTAINER_NAME"
+    fi
+    ;;
+  token)
+    if [[ "${#TOKEN_ARGS[@]}" -eq 0 ]]; then
+      TOKEN_ARGS=(--help)
+    fi
+    if "$RT" ps --filter "name=^${CONTAINER_NAME}$" --filter "status=running" --format '{{.Names}}' 2>/dev/null | grep -qxF "$CONTAINER_NAME"; then
+      run_cmd "$RT" exec "$CONTAINER_NAME" python3 -m ai_sentinel token "${TOKEN_ARGS[@]}"
+    else
+      run_cmd "$RT" run --rm -v "${DATA_VOLUME}:/data" "$IMAGE" token "${TOKEN_ARGS[@]}"
     fi
     ;;
 esac

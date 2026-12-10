@@ -26,7 +26,11 @@ class TestStartScriptCLI(unittest.TestCase):
         for arg in ("help", "--help", "-h"):
             res = self._run(arg)
             self.assertEqual(res.returncode, 0, msg=res.stderr)
-            for token in ("start", "stop", "replace", "build", "status", "logs", "--daemon", "--foreground", "--session-budget"):
+            for token in (
+                "start", "stop", "replace", "build", "status", "logs", "token",
+                "--daemon", "--foreground", "--session-budget",
+                "--multi-tenant", "--max-daily-budget", "--max-session-budget",
+            ):
                 self.assertIn(token, res.stdout)
 
     def test_dry_run_defaults_match_operator_config(self):
@@ -83,6 +87,39 @@ class TestStartScriptCLI(unittest.TestCase):
         res = self._run("bogus-cmd")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("Usage:", res.stderr + res.stdout)
+
+    def test_dry_run_multi_tenant_and_global_caps(self):
+        res = self._run(
+            "start",
+            "--dry-run",
+            "--foreground",
+            "--multi-tenant",
+            "--daily-budget", "2.00",
+            "--max-daily-budget", "5.00",
+            "--max-session-budget", "5.00",
+            "--mock",
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        out = res.stdout
+        self.assertNotIn(" -d ", out)
+        self.assertIn("SENTINEL_MULTI_TENANT=true", out)
+        self.assertIn("SENTINEL_DAILY_BUDGET_USD=2.00", out)
+        self.assertIn("SENTINEL_MAX_DAILY_BUDGET_USD=5.00", out)
+        self.assertIn("SENTINEL_MAX_SESSION_BUDGET_USD=5.00", out)
+
+    def test_dry_run_token_passthrough(self):
+        res = self._run(
+            "token",
+            "create",
+            "app-demo",
+            "--daily", "3.00",
+            "--name", "nonexistent-sentinel-dryrun",
+            "--volume", "demo_vol",
+            "--dry-run",
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        out = res.stdout
+        self.assertIn("run --rm -v demo_vol:/data ai-sentinel:latest token create app-demo --daily 3.00", out)
 
     def test_live_podman_replace_status_and_stop_e2e(self):
         name = "test-ai-sentinel-start-cli"

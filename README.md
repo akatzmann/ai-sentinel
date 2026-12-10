@@ -11,6 +11,7 @@ AI Sentinel is a containerized, lightweight HTTP proxy designed to eliminate ups
 - 🔒 **Zero Key Leakage:** Client apps connect to `http://localhost:8088/v1` with a dummy token. Upstream API keys are decrypted strictly in container RAM and never touch client environments or host disks.
 - 🔑 **In-Memory Fernet Decryption:** Mounts `oai_key.enc` read-only (`:ro`) and decrypts upstream keys in memory using Fernet derivation.
 - 💰 **Fail-Closed Budget Guard:** Enforces hard spend ceilings (default: `$0.10/session`, `$1.00/day`) and leaky-bucket rate limiting (default: `30 RPM`). Requests exceeding thresholds fail closed with HTTP 429.
+- 🎫 **Opt-In Multi-Tenant Token Guarding:** Enable `--multi-tenant` (`SENTINEL_MULTI_TENANT=true`) to gate inference behind persistent hashed client tokens over native `Authorization: Bearer` / `api-key` headers, with shared-pool vs. custom per-token caps and a fail-closed global absolute ceiling (`--max-daily-budget`).
 - ⚡ **SSE Streaming Pass-Through:** Full Server-Sent Events (`stream: true`) support with real-time chunk forwarding and automatic token accounting.
 - 🧪 **Zero-Cost Development Mock Mode:** Passing `X-Mock-Mode: true` (or `SENTINEL_DEFAULT_MOCK=true`) returns realistic fixture completions with $0.00 spend and 0ms network latency for testing.
 - 📊 **Live Observability:** Built-in `GET /health`, `GET /budget`, and `GET /metrics` endpoints for health monitoring and token audit breakdowns.
@@ -30,6 +31,17 @@ AI Sentinel is a containerized, lightweight HTTP proxy designed to eliminate ups
 
 # Launch with higher research-pilot ceilings
 ./start.sh replace --session-budget 5.00 --daily-budget 10.00 --max-rpm 300
+
+# Enable opt-in multi-tenant token guarding (shared $2/day pool, $5/day global hard cap)
+./start.sh replace --multi-tenant --session-budget 2.00 --daily-budget 2.00 --max-daily-budget 5.00
+
+# Manage persistent client tokens live (no container restart required)
+./start.sh token create app-one                       # draws from shared $2.00 pool
+./start.sh token create heavy-app --daily 5.00        # exempt from shared pool; bounded by $5.00 global cap
+./start.sh token list                                 # inspect labels, scopes, caps, and 24h spend
+./start.sh token set app-one --daily 1.00             # switch to custom cap live
+./start.sh token set app-one --daily shared           # return to shared pool live
+./start.sh token revoke app-one                       # disable immediately while keeping audit history
 
 # Inspect health + budget or stop cleanly
 ./start.sh status
@@ -121,8 +133,11 @@ curl -X POST http://localhost:8088/v1/chat/completions \
 | `SENTINEL_PORT` | `8088` | Port to bind inside the container |
 | `SENTINEL_KEY_FILE` | `/keys/oai_key.enc` | Path to Fernet-encrypted key file |
 | `SENTINEL_DATA_DIR` | `/data` | Directory for persistent SQLite audit ledger |
-| `SENTINEL_SESSION_BUDGET_USD` | `0.10` | Hard spending ceiling for current container session |
-| `SENTINEL_DAILY_BUDGET_USD` | `1.00` | Rolling 24-hour spending ceiling |
+| `SENTINEL_SESSION_BUDGET_USD` | `0.10` | Hard spending ceiling for current container session (shared pool cap in multi-tenant mode) |
+| `SENTINEL_DAILY_BUDGET_USD` | `1.00` | Rolling 24-hour spending ceiling (shared pool cap in multi-tenant mode) |
+| `SENTINEL_MULTI_TENANT` | `false` | When `true`, requires a registered client token via `Authorization: Bearer` or `api-key` (HTTP 401 otherwise) |
+| `SENTINEL_MAX_DAILY_BUDGET_USD` | `SENTINEL_DAILY_BUDGET_USD` | Global absolute 24-hour USD ceiling across all tokens combined (shared + custom-capped) |
+| `SENTINEL_MAX_SESSION_BUDGET_USD` | *(unset)* | Optional global absolute session USD ceiling across all tokens combined |
 | `SENTINEL_RATE_LIMIT_RPM` | `30` | Maximum requests per minute |
 | `SENTINEL_DEFAULT_MOCK` | `false` | When `true`, forces mock responses for all calls |
 | `UPSTREAM_PROVIDER` | `azure` | `azure`, `openai`, or `huggingface` |
