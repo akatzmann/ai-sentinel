@@ -1,10 +1,14 @@
+import hashlib
+import hmac
 import json
+import math
 import os
+import secrets
 import sys
 import time
 import sqlite3
 import threading
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 
 # Default pricing per million tokens in USD (OpenAI / Azure Global Standard)
 MODEL_PRICING: Dict[str, Dict[str, float]] = {
@@ -135,7 +139,7 @@ class CostLedger:
         return conn
 
     def _init_db(self) -> None:
-        """Initializes database schema and indexes."""
+        """Initializes database schema, additive migrations, and indexes."""
         with self._get_connection() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS transactions (
@@ -146,11 +150,216 @@ class CostLedger:
                     completion_tokens INTEGER NOT NULL,
                     total_tokens INTEGER NOT NULL,
                     cost_usd REAL NOT NULL,
-                    is_mock INTEGER NOT NULL
+                    is_mock INTEGER NOT NULL,
+                    token_id INTEGER,
+                    budget_scope TEXT NOT NULL DEFAULT 'shared'
                 );
             """)
+            existing_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(transactions);").fetchall()
+            }
+            if "token_id" not in existing_cols:
+                conn.execute("ALTER TABLE transactions ADD COLUMN token_id INTEGER;")
+            if "budget_scope" not in existing_cols:
+                conn.execute("ALTER TABLE transactions ADD COLUMN budget_scope TEXT NOT NULL DEFAULT 'shared';")
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    label TEXT NOT NULL UNIQUE,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    token_prefix TEXT NOT NULL,
+                    daily_budget_usd REAL,
+                    session_budget_usd REAL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+            """)
+
             conn.execute("CREATE INDEX IF NOT EXISTS idx_trans_time ON transactions(timestamp);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_trans_token_time ON transactions(token_id, timestamp);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_trans_scope_time ON transactions(budget_scope, timestamp);")
             conn.commit()
+
+    @staticmethod
+    def _hash_token(raw_token: str) -> str:
+        return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _token_scope(daily_budget_usd: Optional[float], session_budget_usd: Optional[float]) -> str:
+        if daily_budget_usd is not None or session_budget_usd is not None:
+            return "custom"
+        return "shared"
+
+    @staticmethod
+    def _validate_budget_value(field_name: str, value: Optional[float]) -> Optional[float]:
+        if value is None:
+            return None
+        parsed = float(value)
+        if not math.isfinite(parsed) or parsed < 0.0:
+            raise ValueError(f"{field_name} must be a finite non-negative number (got {parsed})")
+        return parsed
+
+    @classmethod
+    def _row_to_token_dict(cls, row: Tuple[Any, ...], daily_spend_usd: Optional[float] = None) -> Dict[str, Any]:
+        token_id, label, token_prefix, daily_b, session_b, enabled, created_at, updated_at = row
+        item: Dict[str, Any] = {
+            "id": int(token_id),
+            "label": label,
+            "prefix": token_prefix,
+            "scope": cls._token_scope(daily_b, session_b),
+            "daily_budget_usd": daily_b,
+            "session_budget_usd": session_b,
+            "enabled": bool(enabled),
+            "created_at": float(created_at),
+            "updated_at": float(updated_at),
+        }
+        if daily_spend_usd is not None:
+            item["daily_spend_usd"] = round(float(daily_spend_usd), 6)
+        return item
+
+    def create_token(
+        self,
+        label: str,
+        daily_budget_usd: Optional[float] = None,
+        session_budget_usd: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Creates a persistent hashed client token and returns the raw secret once."""
+        clean_label = (label or "").strip()
+        if not clean_label:
+            raise ValueError("Token label must be non-empty")
+        daily_b = self._validate_budget_value("daily_budget_usd", daily_budget_usd)
+        session_b = self._validate_budget_value("session_budget_usd", session_budget_usd)
+
+        raw_token = f"sk-snt-{secrets.token_urlsafe(24)}"
+        token_hash = self._hash_token(raw_token)
+        token_prefix = raw_token[:13]
+        now = time.time()
+
+        with self.lock:
+            with self._get_connection() as conn:
+                try:
+                    cursor = conn.execute(
+                        """
+                        INSERT INTO tokens
+                        (label, token_hash, token_prefix, daily_budget_usd, session_budget_usd, enabled, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, 1, ?, ?);
+                        """,
+                        (clean_label, token_hash, token_prefix, daily_b, session_b, now, now),
+                    )
+                    conn.commit()
+                    token_id = cursor.lastrowid
+                except sqlite3.IntegrityError as exc:
+                    raise ValueError(f"Token with label '{clean_label}' already exists") from exc
+
+        result = self._row_to_token_dict(
+            (token_id, clean_label, token_prefix, daily_b, session_b, 1, now, now)
+        )
+        result["token"] = raw_token
+        return result
+
+    def authenticate_token(self, raw_token: Optional[str]) -> Optional[Dict[str, Any]]:
+        """Validates a raw client token against enabled hashed tokens in constant time."""
+        if not raw_token or not isinstance(raw_token, str):
+            return None
+        candidate_hash = self._hash_token(raw_token.strip())
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT id, label, token_prefix, daily_budget_usd, session_budget_usd, enabled, created_at, updated_at, token_hash
+                FROM tokens
+                WHERE token_hash = ? AND enabled = 1;
+                """,
+                (candidate_hash,),
+            ).fetchone()
+        if not row or not hmac.compare_digest(row[8], candidate_hash):
+            return None
+        return self._row_to_token_dict(row[:8])
+
+    def get_token_by_label(self, label: str) -> Optional[Dict[str, Any]]:
+        """Returns token metadata (without secret/hash) for a given label."""
+        clean_label = (label or "").strip()
+        if not clean_label:
+            return None
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT id, label, token_prefix, daily_budget_usd, session_budget_usd, enabled, created_at, updated_at
+                FROM tokens
+                WHERE label = ?;
+                """,
+                (clean_label,),
+            ).fetchone()
+        return self._row_to_token_dict(row) if row else None
+
+    def list_tokens(self) -> List[Dict[str, Any]]:
+        """Lists all registered tokens with rolling 24h live spend (never exposes secrets or hashes)."""
+        cutoff_24h = time.time() - 86400.0
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    t.id, t.label, t.token_prefix, t.daily_budget_usd, t.session_budget_usd,
+                    t.enabled, t.created_at, t.updated_at,
+                    COALESCE(SUM(CASE WHEN tr.timestamp >= ? AND tr.is_mock = 0 THEN tr.cost_usd ELSE 0.0 END), 0.0)
+                FROM tokens t
+                LEFT JOIN transactions tr ON tr.token_id = t.id
+                GROUP BY t.id
+                ORDER BY t.id ASC;
+                """,
+                (cutoff_24h,),
+            ).fetchall()
+        return [self._row_to_token_dict(row[:8], daily_spend_usd=row[8]) for row in rows]
+
+    def update_token(
+        self,
+        label: str,
+        daily_budget_usd: Optional[float] = None,
+        session_budget_usd: Optional[float] = None,
+        clear_daily: bool = False,
+        clear_session: bool = False,
+        enabled: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Updates a token's caps or enabled status live in SQLite."""
+        clean_label = (label or "").strip()
+        validated_daily = self._validate_budget_value("daily_budget_usd", daily_budget_usd)
+        validated_session = self._validate_budget_value("session_budget_usd", session_budget_usd)
+
+        with self.lock:
+            with self._get_connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT id, label, token_prefix, daily_budget_usd, session_budget_usd, enabled, created_at, updated_at
+                    FROM tokens
+                    WHERE label = ?;
+                    """,
+                    (clean_label,),
+                ).fetchone()
+                if not row:
+                    raise KeyError(f"Token '{clean_label}' not found")
+
+                new_daily = None if clear_daily else (validated_daily if daily_budget_usd is not None else row[3])
+                new_session = None if clear_session else (validated_session if session_budget_usd is not None else row[4])
+                new_enabled = row[5] if enabled is None else (1 if enabled else 0)
+                now = time.time()
+
+                conn.execute(
+                    """
+                    UPDATE tokens
+                    SET daily_budget_usd = ?, session_budget_usd = ?, enabled = ?, updated_at = ?
+                    WHERE id = ?;
+                    """,
+                    (new_daily, new_session, new_enabled, now, row[0]),
+                )
+                conn.commit()
+                return self._row_to_token_dict(
+                    (row[0], row[1], row[2], new_daily, new_session, new_enabled, row[6], now)
+                )
+
+    def revoke_token(self, label: str) -> Dict[str, Any]:
+        """Disables a token while preserving historical transaction attribution."""
+        return self.update_token(label, enabled=False)
 
     def close(self) -> None:
         """No persistent connection held; nothing to close explicitly."""
