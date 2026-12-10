@@ -15,14 +15,20 @@ def main():
     parser.add_argument("--mock", action="store_true", default=os.getenv("SENTINEL_DEFAULT_MOCK", "").lower() == "true", help="Run in mock mode")
     parser.add_argument("--session-budget", type=float, default=float(os.getenv("SENTINEL_SESSION_BUDGET_USD", "0.10")), help="Session spend limit USD")
     parser.add_argument("--daily-budget", type=float, default=float(os.getenv("SENTINEL_DAILY_BUDGET_USD", "1.00")), help="Daily spend limit USD")
+    env_max_daily = os.getenv("SENTINEL_MAX_DAILY_BUDGET_USD")
+    parser.add_argument("--max-daily-budget", type=float, default=float(env_max_daily) if env_max_daily else None, help="Global absolute daily spend limit USD across all tokens (defaults to daily budget)")
+    env_max_session = os.getenv("SENTINEL_MAX_SESSION_BUDGET_USD")
+    parser.add_argument("--max-session-budget", type=float, default=float(env_max_session) if env_max_session else None, help="Optional global absolute session spend limit USD across all tokens")
+    parser.add_argument("--multi-tenant", action="store_true", default=os.getenv("SENTINEL_MULTI_TENANT", "").strip().lower() in ("1", "true", "yes"), help="Require persistent client tokens for inference requests")
     parser.add_argument("--max-rpm", type=int, default=int(os.getenv("SENTINEL_RATE_LIMIT_RPM", "30")), help="Rate limit in requests per minute")
 
     args = parser.parse_args()
 
+    effective_max_daily = args.max_daily_budget if args.max_daily_budget is not None else args.daily_budget
     print(f"============================================================")
     print(f"  AI Sentinel Proxy v0.1.0")
     print(f"  Binding: {args.host}:{args.port}")
-    print(f"  Session Budget: ${args.session_budget:.2f} | Daily: ${args.daily_budget:.2f} | Max RPM: {args.max_rpm}")
+    print(f"  Multi-Tenant: {args.multi_tenant} | Session: ${args.session_budget:.2f} | Daily: ${args.daily_budget:.2f} | Max Daily: ${effective_max_daily:.2f} | Max RPM: {args.max_rpm}")
     print(f"============================================================")
 
     # Initialize Key Decryptor & Upstream
@@ -45,7 +51,10 @@ def main():
         db_path=ledger_db,
         session_budget_usd=args.session_budget,
         daily_budget_usd=args.daily_budget,
-        max_rpm=args.max_rpm
+        max_rpm=args.max_rpm,
+        max_daily_budget_usd=args.max_daily_budget,
+        max_session_budget_usd=args.max_session_budget,
+        multi_tenant=args.multi_tenant,
     )
     print(f"[ledger] SQLite audit ledger active at: {ledger_db}")
 
@@ -55,7 +64,8 @@ def main():
         port=args.port,
         upstream_config=upstream_config,
         ledger=ledger,
-        default_mock=args.mock
+        default_mock=args.mock,
+        multi_tenant=args.multi_tenant,
     )
 
     def handle_signal(sig, frame):

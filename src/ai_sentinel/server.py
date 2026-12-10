@@ -58,6 +58,23 @@ def _deterministic_mock_embedding(text: str, dimensions: int) -> List[float]:
     norm = math.sqrt(sum(v * v for v in raw)) or 1.0
     return [round(v / norm, 7) for v in raw]
 
+def extract_client_token(headers: Any) -> Optional[str]:
+    """Extracts a client token from standard Authorization Bearer or Azure api-key headers."""
+    auth_header = headers.get("Authorization")
+    if isinstance(auth_header, str):
+        stripped = auth_header.strip()
+        if stripped.lower().startswith("bearer "):
+            token = stripped[7:].strip()
+            if token:
+                return token
+    api_key_header = headers.get("api-key")
+    if isinstance(api_key_header, str):
+        token = api_key_header.strip()
+        if token:
+            return token
+    return None
+
+
 class SentinelRequestHandler(BaseHTTPRequestHandler):
     """HTTP Request Handler providing proxying, budget checks, and mock replaying."""
     
@@ -68,7 +85,12 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         # Suppress noisy standard logs unless in debug mode
         pass
 
-    def send_json_response(self, status_code: int, data: Dict[str, Any]) -> None:
+    def send_json_response(
+        self,
+        status_code: int,
+        data: Dict[str, Any],
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         """Helper to send a JSON response with proper headers."""
         payload = json.dumps(data).encode('utf-8')
         self.send_response(status_code)
@@ -77,6 +99,9 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, api-key, X-Mock-Mode")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -144,7 +169,12 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/budget":
-            budget_data = self.server.get_budget_status()
+            token_record = None
+            if self.server.multi_tenant:
+                raw_token = extract_client_token(self.headers)
+                if raw_token:
+                    token_record = self.server.authenticate_client_token(raw_token)
+            budget_data = self.server.get_budget_status(token_record=token_record)
             self.send_json_response(200, budget_data)
             return
 
@@ -197,6 +227,26 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             self.send_json_response(404, {"error": {"message": f"Endpoint {path} not found"}})
             return
 
+        # Authenticate client token before budget checks or per-request mock handling
+        token_record: Optional[Dict[str, Any]] = None
+        if self.server.multi_tenant:
+            raw_token = extract_client_token(self.headers)
+            if raw_token:
+                token_record = self.server.authenticate_client_token(raw_token)
+            if not self.server.default_mock and token_record is None:
+                self.send_json_response(
+                    401,
+                    {
+                        "error": {
+                            "message": "Missing, invalid, or revoked client token.",
+                            "type": "authentication_error",
+                            "code": "invalid_api_key",
+                        }
+                    },
+                    extra_headers={"WWW-Authenticate": "Bearer"},
+                )
+                return
+
         # Read request body
         content_length = int(self.headers.get("Content-Length", 0))
         raw_body = self.rfile.read(content_length)
@@ -216,7 +266,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                 body["model"] = azure_embed_match.group(1)
             model = body.get("model") or self.server.upstream_config.default_embedding_model
             body["model"] = model
-            self._handle_embeddings_request(body, model, is_mock)
+            self._handle_embeddings_request(body, model, is_mock, token_record=token_record)
             return
 
         # Extract model from path if Azure deployment
@@ -227,7 +277,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         is_stream = bool(body.get("stream", False))
 
         # Check budget limit before execution
-        allowed, reason = self.server.check_budget_allowance(model)
+        allowed, reason = self.server.check_budget_allowance(model, token_record=token_record)
         if not allowed:
             self.send_json_response(429, {
                 "error": {
@@ -239,10 +289,10 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             return
 
         if is_mock or not self.server.upstream_config.api_key:
-            self.handle_mock_completion(body, is_stream)
+            self.handle_mock_completion(body, is_stream, token_record=token_record)
             return
 
-        self.handle_upstream_proxy(body, is_stream)
+        self.handle_upstream_proxy(body, is_stream, token_record=token_record)
 
     def _normalize_embedding_inputs(self, raw_input: Any) -> Optional[List[str]]:
         if isinstance(raw_input, str):
@@ -254,7 +304,13 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                 return [json.dumps(item) for item in raw_input]
         return None
 
-    def _handle_embeddings_request(self, body: Dict[str, Any], model: str, is_mock: bool) -> None:
+    def _handle_embeddings_request(
+        self,
+        body: Dict[str, Any],
+        model: str,
+        is_mock: bool,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
         inputs = self._normalize_embedding_inputs(body.get("input"))
         if inputs is None:
             self.send_json_response(400, {
@@ -262,7 +318,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             })
             return
 
-        allowed, reason = self.server.check_budget_allowance(model)
+        allowed, reason = self.server.check_budget_allowance(model, token_record=token_record)
         if not allowed:
             self.send_json_response(429, {
                 "error": {
@@ -274,12 +330,18 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             return
 
         if is_mock or not self.server.upstream_config.api_key:
-            self.handle_mock_embeddings(body, model, inputs)
+            self.handle_mock_embeddings(body, model, inputs, token_record=token_record)
             return
 
-        self.handle_upstream_embeddings(body, model)
+        self.handle_upstream_embeddings(body, model, token_record=token_record)
 
-    def handle_mock_embeddings(self, body: Dict[str, Any], model: str, inputs: List[str]) -> None:
+    def handle_mock_embeddings(
+        self,
+        body: Dict[str, Any],
+        model: str,
+        inputs: List[str],
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Generates deterministic unit-normalized mock embeddings at $0.00 cost."""
         default_dim = DEFAULT_EMBEDDING_DIMS.get(model, 1536)
         dims = body.get("dimensions", default_dim)
@@ -293,6 +355,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             prompt_tokens=prompt_tokens,
             completion_tokens=0,
             is_mock=True,
+            token_record=token_record,
         )
 
         data_items = [
@@ -313,7 +376,12 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             },
         })
 
-    def handle_upstream_embeddings(self, body: Dict[str, Any], model: str) -> None:
+    def handle_upstream_embeddings(
+        self,
+        body: Dict[str, Any],
+        model: str,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Dispatches an embeddings request upstream and records token usage."""
         url, headers = build_upstream_target(self.server.upstream_config, model, endpoint_kind="embeddings")
         req = urllib.request.Request(
@@ -333,6 +401,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                     prompt_tokens=prompt_tokens,
                     completion_tokens=0,
                     is_mock=False,
+                    token_record=token_record,
                 )
                 self.send_json_response(status, data)
         except urllib.error.HTTPError as e:
@@ -345,7 +414,12 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self.send_json_response(502, {"error": {"message": f"Upstream embeddings proxy failure: {e}"}})
 
-    def handle_mock_completion(self, body: Dict[str, Any], stream: bool) -> None:
+    def handle_mock_completion(
+        self,
+        body: Dict[str, Any],
+        stream: bool,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Generates a realistic deterministic mock completion without upstream calls."""
         req_id = f"chatcmpl-mock-{uuid.uuid4().hex[:8]}"
         created = int(time.time())
@@ -364,7 +438,8 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             model=model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            is_mock=True
+            is_mock=True,
+            token_record=token_record,
         )
 
         if not stream:
@@ -425,7 +500,12 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
 
-    def handle_upstream_proxy(self, body: Dict[str, Any], stream: bool) -> None:
+    def handle_upstream_proxy(
+        self,
+        body: Dict[str, Any],
+        stream: bool,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Dispatches request upstream to Azure OpenAI, OpenAI, or Hugging Face."""
         config = self.server.upstream_config
         model = body.get("model", config.default_model)
@@ -455,6 +535,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                         completion_tokens=usage.get("completion_tokens", 0),
                         is_mock=False,
                         cached_tokens=cached_tokens,
+                        token_record=token_record,
                     )
                     self.send_json_response(status, data)
                 else:
@@ -476,7 +557,8 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                         model=model,
                         prompt_tokens=20,
                         completion_tokens=max(1, total_chars // 4),
-                        is_mock=False
+                        is_mock=False,
+                        token_record=token_record,
                     )
 
         except urllib.error.HTTPError as e:
@@ -499,18 +581,33 @@ class SentinelServer(ThreadingHTTPServer):
         server_address: tuple,
         upstream_config: UpstreamConfig,
         ledger: Optional[Any] = None,
-        default_mock: bool = False
+        default_mock: bool = False,
+        multi_tenant: Optional[bool] = None,
     ):
         super().__init__(server_address, SentinelRequestHandler)
         self.upstream_config = upstream_config
         self.ledger = ledger
         self.default_mock = default_mock
+        if multi_tenant is None:
+            self.multi_tenant = bool(getattr(ledger, "multi_tenant", False))
+        else:
+            self.multi_tenant = bool(multi_tenant)
 
-    def check_budget_allowance(self, model: str) -> tuple[bool, str]:
+    def authenticate_client_token(self, raw_token: Optional[str]) -> Optional[Dict[str, Any]]:
+        """Validates a client token against the ledger."""
+        if not self.ledger or not raw_token:
+            return None
+        return self.ledger.authenticate_token(raw_token)
+
+    def check_budget_allowance(
+        self,
+        model: str,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> tuple[bool, str]:
         """Queries the ledger to confirm budget ceiling is not exceeded."""
         if not self.ledger:
             return True, "No budget limit configured"
-        return self.ledger.check_allowance(model)
+        return self.ledger.check_allowance(model, token_record=token_record)
 
     def record_transaction(
         self,
@@ -519,6 +616,7 @@ class SentinelServer(ThreadingHTTPServer):
         completion_tokens: int,
         is_mock: bool,
         cached_tokens: int = 0,
+        token_record: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Records token usage and calculated spend in the ledger."""
         if self.ledger:
@@ -528,13 +626,14 @@ class SentinelServer(ThreadingHTTPServer):
                 completion_tokens,
                 is_mock,
                 cached_tokens=cached_tokens,
+                token_record=token_record,
             )
 
-    def get_budget_status(self) -> Dict[str, Any]:
+    def get_budget_status(self, token_record: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Returns budget overview."""
         if not self.ledger:
             return {"budget_enabled": False}
-        return self.ledger.get_budget_overview()
+        return self.ledger.get_budget_overview(token_record=token_record)
 
     def get_metrics_status(self) -> Dict[str, Any]:
         """Returns usage metrics."""
@@ -548,8 +647,9 @@ def create_server(
     port: int = 8088,
     upstream_config: Optional[UpstreamConfig] = None,
     ledger: Optional[Any] = None,
-    default_mock: bool = False
+    default_mock: bool = False,
+    multi_tenant: Optional[bool] = None,
 ) -> SentinelServer:
     """Factory creating and configuring the SentinelServer."""
     cfg = upstream_config or UpstreamConfig(api_key="", endpoint="", provider="azure")
-    return SentinelServer((host, port), cfg, ledger, default_mock)
+    return SentinelServer((host, port), cfg, ledger, default_mock, multi_tenant=multi_tenant)
