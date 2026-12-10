@@ -1,12 +1,177 @@
-import os
-import sys
-import signal
 import argparse
+import json
+import os
+import signal
+import sys
+from typing import List, Optional, Tuple
 from ai_sentinel.crypto import FernetKeyManager
 from ai_sentinel.ledger import CostLedger
 from ai_sentinel.server import create_server
 
+
+def _parse_budget_or_shared(raw: Optional[str]) -> Tuple[Optional[float], bool]:
+    """Parses a USD float string or 'shared'/'none' reset keyword."""
+    if raw is None:
+        return None, False
+    cleaned = raw.strip().lower()
+    if cleaned in ("shared", "none", "default"):
+        return None, True
+    try:
+        return float(cleaned), False
+    except ValueError as exc:
+        raise ValueError(f"Invalid budget value '{raw}': expected a non-negative USD number or 'shared'") from exc
+
+
+def _warn_if_above_global_cap(daily_cap: Optional[float]) -> None:
+    """Emits an advisory warning on stderr if a custom token cap exceeds the active global ceiling."""
+    if daily_cap is None:
+        return
+    raw_cap = os.getenv("SENTINEL_MAX_DAILY_BUDGET_USD") or os.getenv("SENTINEL_DAILY_BUDGET_USD")
+    if not raw_cap:
+        return
+    try:
+        global_cap = float(raw_cap)
+    except ValueError:
+        return
+    if daily_cap > global_cap:
+        print(
+            f"[ai-sentinel] Notice: token daily cap (${daily_cap:.2f}) exceeds current global daily ceiling "
+            f"(${global_cap:.2f}); ensure the proxy runs with --max-daily-budget >= {daily_cap:.2f}.",
+            file=sys.stderr,
+        )
+
+
+def _format_cap(val: Optional[float]) -> str:
+    return f"${val:.2f}" if val is not None else "shared"
+
+
+def run_token_cli(argv: List[str]) -> int:
+    """Executes `python3 -m ai_sentinel token <create|list|set|revoke>` directly against SQLite."""
+    default_data_dir = os.getenv("SENTINEL_DATA_DIR", "/data")
+    parser = argparse.ArgumentParser(
+        prog="ai-sentinel token",
+        description="Manage persistent multi-tenant client tokens in the SQLite ledger.",
+    )
+    parser.add_argument("--data-dir", default=default_data_dir, help="Directory for SQLite ledger")
+    subparsers = parser.add_subparsers(dest="action", required=True)
+
+    p_create = subparsers.add_parser("create", help="Generate and store a new client token")
+    p_create.add_argument("label", help="Unique human-readable token label (e.g. app-alpha)")
+    p_create.add_argument("--daily", type=float, default=None, help="Custom rolling 24h USD cap (exempts token from shared pool)")
+    p_create.add_argument("--session", type=float, default=None, help="Custom session USD cap (exempts token from shared pool)")
+    p_create.add_argument("--data-dir", default=argparse.SUPPRESS, help="Directory for SQLite ledger")
+    p_create.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
+    p_list = subparsers.add_parser("list", help="List registered tokens and 24h spend (no secrets)")
+    p_list.add_argument("--data-dir", default=argparse.SUPPRESS, help="Directory for SQLite ledger")
+    p_list.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
+    p_set = subparsers.add_parser("set", help="Update token budget caps or enabled state live")
+    p_set.add_argument("label", help="Existing token label")
+    p_set.add_argument("--daily", default=None, help="Rolling 24h USD cap, or 'shared' to clear")
+    p_set.add_argument("--session", default=None, help="Session USD cap, or 'shared' to clear")
+    p_set.add_argument("--clear-budgets", action="store_true", help="Clear custom caps so token uses shared pool")
+    state_group = p_set.add_mutually_exclusive_group()
+    state_group.add_argument("--enable", action="store_true", help="Enable token")
+    state_group.add_argument("--disable", action="store_true", help="Disable token")
+    p_set.add_argument("--data-dir", default=argparse.SUPPRESS, help="Directory for SQLite ledger")
+    p_set.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
+    p_revoke = subparsers.add_parser("revoke", help="Disable a token while preserving audit history")
+    p_revoke.add_argument("label", help="Existing token label")
+    p_revoke.add_argument("--data-dir", default=argparse.SUPPRESS, help="Directory for SQLite ledger")
+    p_revoke.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
+    args = parser.parse_args(argv)
+    data_dir = args.data_dir or default_data_dir
+    ledger = CostLedger(db_path=os.path.join(data_dir, "sentinel_ledger.sqlite"))
+
+    try:
+        if args.action == "create":
+            created = ledger.create_token(
+                label=args.label,
+                daily_budget_usd=args.daily,
+                session_budget_usd=args.session,
+            )
+            _warn_if_above_global_cap(created["daily_budget_usd"])
+            if args.json:
+                print(json.dumps(created, indent=2))
+            else:
+                print(f"Created token '{created['label']}' (scope: {created['scope']}, daily: {_format_cap(created['daily_budget_usd'])}, session: {_format_cap(created['session_budget_usd'])})")
+                print(f"Token (save now; shown once): {created['token']}")
+            return 0
+
+        if args.action == "list":
+            tokens = ledger.list_tokens()
+            if args.json:
+                print(json.dumps(tokens, indent=2))
+            elif not tokens:
+                print("No tokens registered.")
+            else:
+                print(f"{'LABEL':<20} {'PREFIX':<15} {'SCOPE':<8} {'DAILY':<10} {'SESSION':<10} {'24H_SPEND':<10} {'STATUS'}")
+                for t in tokens:
+                    status = "active" if t["enabled"] else "revoked"
+                    print(
+                        f"{t['label']:<20} {t['prefix']:<15} {t['scope']:<8} "
+                        f"{_format_cap(t['daily_budget_usd']):<10} {_format_cap(t['session_budget_usd']):<10} "
+                        f"${t.get('daily_spend_usd', 0.0):<9.4f} {status}"
+                    )
+            return 0
+
+        if args.action == "set":
+            daily_val, clear_daily = _parse_budget_or_shared(args.daily)
+            session_val, clear_session = _parse_budget_or_shared(args.session)
+            if args.clear_budgets:
+                clear_daily = True
+                clear_session = True
+                daily_val = None
+                session_val = None
+            enabled_opt: Optional[bool] = None
+            if args.enable:
+                enabled_opt = True
+            elif args.disable:
+                enabled_opt = False
+
+            updated = ledger.update_token(
+                label=args.label,
+                daily_budget_usd=daily_val,
+                session_budget_usd=session_val,
+                clear_daily=clear_daily,
+                clear_session=clear_session,
+                enabled=enabled_opt,
+            )
+            _warn_if_above_global_cap(updated["daily_budget_usd"])
+            if args.json:
+                print(json.dumps(updated, indent=2))
+            else:
+                status = "active" if updated["enabled"] else "revoked"
+                print(
+                    f"Updated token '{updated['label']}' (scope: {updated['scope']}, "
+                    f"daily: {_format_cap(updated['daily_budget_usd'])}, "
+                    f"session: {_format_cap(updated['session_budget_usd'])}, status: {status})"
+                )
+            return 0
+
+        if args.action == "revoke":
+            revoked = ledger.revoke_token(args.label)
+            if args.json:
+                print(json.dumps(revoked, indent=2))
+            else:
+                print(f"Revoked token '{revoked['label']}' ({revoked['prefix']}...)")
+            return 0
+    except (ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        ledger.close()
+
+    return 1
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "token":
+        sys.exit(run_token_cli(sys.argv[2:]))
+
     parser = argparse.ArgumentParser(description="AI Cost Sentinel & Token Proxy")
     parser.add_argument("--host", default=os.getenv("SENTINEL_HOST", "0.0.0.0"), help="Host to bind")
     parser.add_argument("--port", type=int, default=int(os.getenv("SENTINEL_PORT", "8088")), help="Port to bind")
