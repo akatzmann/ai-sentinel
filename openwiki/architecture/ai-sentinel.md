@@ -1,40 +1,70 @@
 ---
 type: "Architecture Document"
 title: "Architecture: AI Sentinel Proxy"
-description: "System architecture, endpoints, and security invariants for the zero-dependency containerized AI Sentinel HTTP proxy."
+description: "System architecture, multi-tenant token guarding, three-gate budget enforcement, endpoints, and security invariants for the zero-dependency containerized AI Sentinel HTTP proxy."
 tags:
-  - architecture
-  - ai-sentinel
-  - proxy
-  - embeddings
-  - security
+  - "architecture"
+  - "ai-sentinel"
+  - "proxy"
+  - "embeddings"
+  - "multi-tenant"
+  - "security"
+status: "stable"
+verified:
+  by: "ai-agent"
+  at: "2026-12-10T21:55:00Z"
+sources:
+  - resource: "src/ai_sentinel/ledger.py"
+  - resource: "src/ai_sentinel/server.py"
+  - resource: "src/ai_sentinel/__main__.py"
+  - resource: "src/ai_sentinel/openapi.py"
+  - resource: "start.sh"
 ---
 
 # Architecture: AI Sentinel Proxy
 
 ## Purpose
-The AI Sentinel is a zero-dependency, containerized HTTP reverse proxy designed to eliminate upstream API key leakage and protect users from runaway development token costs across both chat completions and embeddings.
+The AI Sentinel is a zero-dependency, containerized HTTP reverse proxy designed to eliminate upstream API key leakage and protect users from runaway development token costs across both chat completions and embeddings, with optional multi-tenant client token guarding ([ADR-0001](../adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md), [ADR-0002](../adr/ADR-0002-opt-in-multi-tenant-token-guarding.md)).
 
 ## System Components
 
 ```mermaid
 flowchart TD
-    Client["Client Applications<br/>(Language Trainer, Semantic Collapse Study, Pytest)"]
-    Proxy["AI Sentinel Proxy (:8088)<br/>ThreadingHTTPServer"]
+    Client["Client Applications<br/>(Standard Authorization: Bearer / api-key)"]
+    CLI["Operator CLI<br/>(./start.sh token via exec / volume run)"]
+    Proxy["AI Sentinel Proxy (:8088)<br/>ThreadingHTTPServer + Optional Multi-Tenant Auth"]
     Crypto["Fernet Key Manager<br/>(urlsafe_b64encode, /keys/oai_key.enc :ro)"]
-    Budget["Budget Guard & Rate Limiter<br/>(Live RPM + Session/Daily Ceilings)"]
-    Ledger[("SQLite Ledger<br/>/data/sentinel_ledger.sqlite")]
+    Budget["Three-Gate Budget Guard & RPM Limiter<br/>(Per-Token Cap | Shared Pool | Global Hard Ceiling)"]
+    Ledger[("SQLite WAL Ledger<br/>/data/sentinel_ledger.sqlite<br/>(transactions + hashed tokens)")]
     Upstream["Upstream Providers<br/>(Azure OpenAI, OpenAI, HuggingFace)"]
 
-    Client -->|"/v1/chat/completions & /v1/embeddings"| Proxy
+    Client -->|"/v1/chat/completions, /v1/embeddings, /budget"| Proxy
+    CLI -->|"Live SQLite WAL CRUD (zero restart)"| Ledger
     Proxy --> Crypto
     Proxy --> Budget
     Budget <--> Ledger
     Proxy -->|"Pass-Through SSE / JSON"| Upstream
 ```
 
+## Runtime Entrypoints & State
+- **Proxy Server (`src/ai_sentinel/__main__.py`, `src/ai_sentinel/server.py`):** Binds `:8088`, decrypts upstream key in RAM, and serves discovery (`/`, `/openapi.json`, `/docs`), observability (`/health`, `/budget`, `/metrics`, `/v1/models`), and OpenAI/Azure/HuggingFace chat + embedding proxy routes.
+- **Token Management CLI (`python3 -m ai_sentinel token` & `./start.sh token`):** Supports `create`, `list`, `set`, and `revoke` directly against `/data/sentinel_ledger.sqlite` via `podman/docker exec` on running containers or ephemeral `--rm` volume mounts when stopped.
+- **SQLite WAL Schema (`src/ai_sentinel/ledger.py`):**
+  - `tokens`: `id`, unique `label`, unique SHA-256 `token_hash`, safe 13-char `token_prefix`, nullable `daily_budget_usd` & `session_budget_usd`, `enabled`, `created_at`, `updated_at`.
+  - `transactions`: includes additive `token_id` and immutable `budget_scope` (`"shared"` | `"custom"`) columns migrated idempotently on pre-existing databases.
+
 ## Security & Operational Invariants
-1. **Upstream Key Isolation:** Decrypted key is held in RAM only (derived via RFC 4648 `base64.urlsafe_b64encode` for cross-version `cryptography` compatibility) and injected dynamically into upstream request headers. Clients only interact with `localhost:8088` using dummy keys.
-2. **Fail-Closed Spend Protection:** Cumulative live spending (GPT-6.1 / GPT-5.4 / GPT-5 / GPT-4.1 / GPT-4o chat models + `text-embedding-3-large`/`small` embeddings, with `prompt_tokens_details.cached_tokens` discount support, longest boundary prefix resolution, conservative `$2.50/$15.00` per 1M fallback for unknown models, and optional `SENTINEL_MODEL_PRICING_JSON` overrides) is tracked in an SQLite WAL database. If session or daily ceilings are exceeded, upstream dispatch is blocked with HTTP 429 (`budget_limit`).
-3. **Zero-Cost Deterministic Mock Mode:** Requests with `X-Mock-Mode: true` (or `default_mock`) return simulated chat completions or SHA-256-seeded unit-normalized mock embedding vectors (3072/1536/custom dimensions) at `$0.00` spend without consuming the live RPM sliding window.
-4. **Single-Source Self-Documenting Discovery & Offline Docs:** `src/ai_sentinel/openapi.py` serves as the canonical route catalog powering `GET /` (compact JSON index), `GET /openapi.json` (OpenAPI 3.1.0 contract with live runtime defaults), and `GET /docs` (self-contained zero-CDN offline HTML UI with mock-by-default interactive execution), preserving the single-dependency (`cryptography`) container invariant.
+1. **Upstream Key Isolation:** Decrypted upstream key is held in RAM only (RFC 4648 `base64.urlsafe_b64encode` for cross-version `cryptography` compatibility) and injected solely into outbound provider headers.
+2. **Opt-In Multi-Tenant Auth (`--multi-tenant` / `SENTINEL_MULTI_TENANT=true`, default `false`):**
+   - Disabled by default for 100% backward compatibility.
+   - When enabled (without explicit `--mock`), all chat/embedding routes (including `X-Mock-Mode: true` and missing-key fallback states) require an active `sk-snt-...` token via `Authorization: Bearer` or `api-key` and fail closed with HTTP `401` (`invalid_api_key`).
+   - `GET /budget` returns aggregate totals unauthenticated, adds a caller-scoped `token` breakdown when authenticated, and returns HTTP `401` if an explicit invalid/revoked token is supplied.
+3. **Fail-Closed Three-Gate Spend Protection:** Executed over a single SQLite snapshot under `CostLedger.lock`:
+   - **Global Hard Ceiling:** `--max-daily-budget` (defaults fail-closed to `--daily-budget`) and optional `--max-session-budget` cap combined live spend across all tokens (`shared` + `custom`).
+   - **Custom-Capped vs. Shared Pool:** Tokens with any per-token cap configured are automatically exempt from the shared pool and governed by their own cap(s) + global ceiling; tokens without custom caps share the `--daily-budget` / `--session-budget` pool.
+   - **Pricing:** Built-in 2026 OpenAI/Azure Global Standard rates (GPT-6.1 / GPT-5.4 / GPT-5 / GPT-4.1 / GPT-4o + embeddings), longest boundary prefix matching, `cached_tokens` discounts, conservative `$2.50/$15.00` unknown-model fallback, and optional `SENTINEL_MODEL_PRICING_JSON` overrides.
+4. **Zero-Cost Deterministic Mock Mode:** `X-Mock-Mode: true` (or explicit `--mock`) returns deterministic mock completions or SHA-256 unit-normalized mock embeddings at `$0.00` spend without consuming the live RPM sliding window.
+5. **Single-Source Self-Documenting Discovery & Offline Docs:** `src/ai_sentinel/openapi.py` powers `GET /`, `GET /openapi.json` (OpenAPI 3.1.0 with `BearerAuth`/`ApiKeyAuth` security schemes, `401` responses, and typed `BudgetResponse`/`TokenBudgetSummary`), and offline zero-CDN `GET /docs` (with optional client-token header input and `multi_tenant` status display).
+
+## Verification Evidence
+- Unit, integration, CLI, and live rootless Podman E2E suites (`PYTHONPATH=src python3 -m unittest discover -s tests -v`): `tests/test_ledger.py`, `tests/test_server.py`, `tests/test_server_ledger_integration.py`, `tests/test_token_cli.py`, `tests/test_start_script.py`, `tests/test_container.py` (63 tests passing, including live multi-tenant `401` -> live `exec` token create -> `200` -> scoped `/budget` -> live cap `429` -> live revoke `401` without restart).
