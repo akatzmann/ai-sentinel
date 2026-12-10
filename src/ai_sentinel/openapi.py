@@ -189,6 +189,7 @@ def build_root_index(
     provider: str,
     default_model: str,
     default_embedding_model: str,
+    multi_tenant: bool = False,
 ) -> Dict[str, Any]:
     """Builds the compact JSON discovery payload served at GET /."""
     routes = _route_catalog(default_model, default_embedding_model)
@@ -198,6 +199,7 @@ def build_root_index(
         "provider": provider,
         "default_model": default_model,
         "default_embedding_model": default_embedding_model,
+        "multi_tenant": bool(multi_tenant),
         "docs": "/docs",
         "openapi": "/openapi.json",
         "endpoints": [
@@ -217,6 +219,7 @@ def build_openapi_spec(
     provider: str,
     default_model: str,
     default_embedding_model: str,
+    multi_tenant: bool = False,
 ) -> Dict[str, Any]:
     """Builds a valid OpenAPI 3.1.0 specification derived from the canonical route catalog."""
     routes = _route_catalog(default_model, default_embedding_model)
@@ -265,12 +268,17 @@ def build_openapi_spec(
             }
         }
         if r["method"] == "POST":
+            op["security"] = [{"BearerAuth": []}, {"ApiKeyAuth": []}]
             responses["400"] = {
                 "description": "Malformed JSON or invalid request fields.",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}},
             }
+            responses["401"] = {
+                "description": "Missing, invalid, or revoked client token when --multi-tenant is enabled.",
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}},
+            }
             responses["429"] = {
-                "description": "Fail-closed session/daily budget or RPM ceiling exceeded.",
+                "description": "Fail-closed session/daily/global budget or RPM ceiling exceeded.",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}},
             }
             responses["502"] = {
@@ -295,6 +303,7 @@ def build_openapi_spec(
             "provider": provider,
             "default_model": default_model,
             "default_embedding_model": default_embedding_model,
+            "multi_tenant": bool(multi_tenant),
         },
         "tags": [
             {"name": "Discovery", "description": "Endpoint catalog, OpenAPI schema, and interactive docs."},
@@ -303,6 +312,19 @@ def build_openapi_spec(
         ],
         "paths": paths,
         "components": {
+            "securitySchemes": {
+                "BearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "Standard OpenAI/HuggingFace client token (Authorization: Bearer sk-snt-...) required when --multi-tenant is enabled.",
+                },
+                "ApiKeyAuth": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": "api-key",
+                    "description": "Standard Azure OpenAI client token header (api-key: sk-snt-...) required when --multi-tenant is enabled.",
+                },
+            },
             "parameters": {
                 "XMockMode": {
                     "name": "X-Mock-Mode",
@@ -331,6 +353,7 @@ def build_openapi_spec(
                         "provider": {"type": "string", "example": provider},
                         "default_model": {"type": "string", "example": default_model},
                         "default_embedding_model": {"type": "string", "example": default_embedding_model},
+                        "multi_tenant": {"type": "boolean", "example": bool(multi_tenant)},
                         "docs": {"type": "string", "example": "/docs"},
                         "openapi": {"type": "string", "example": "/openapi.json"},
                         "endpoints": {
@@ -350,6 +373,7 @@ def build_openapi_spec(
                         "provider": {"type": "string", "example": provider},
                         "default_model": {"type": "string", "example": default_model},
                         "default_embedding_model": {"type": "string", "example": default_embedding_model},
+                        "multi_tenant": {"type": "boolean", "example": bool(multi_tenant)},
                         "has_key": {"type": "boolean"},
                         "timestamp": {"type": "integer"},
                     },
@@ -361,8 +385,14 @@ def build_openapi_spec(
                         "session_budget_usd": {"type": "number"},
                         "daily_spend_usd": {"type": "number"},
                         "daily_budget_usd": {"type": "number"},
-                        "rate_limit_rpm": {"type": "integer"},
+                        "max_daily_budget_usd": {"type": "number"},
+                        "max_session_budget_usd": {"type": ["number", "null"]},
+                        "shared_daily_spend_usd": {"type": "number"},
+                        "shared_session_spend_usd": {"type": "number"},
+                        "multi_tenant": {"type": "boolean"},
+                        "max_rpm": {"type": "integer"},
                         "mock_transactions": {"type": "integer"},
+                        "token": {"type": "object"},
                     },
                 },
                 "MetricsResponse": {

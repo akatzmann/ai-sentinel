@@ -137,6 +137,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                     provider=cfg.provider,
                     default_model=cfg.default_model,
                     default_embedding_model=cfg.default_embedding_model,
+                    multi_tenant=self.server.multi_tenant,
                 ),
             )
             return
@@ -149,6 +150,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                     provider=cfg.provider,
                     default_model=cfg.default_model,
                     default_embedding_model=cfg.default_embedding_model,
+                    multi_tenant=self.server.multi_tenant,
                 ),
             )
             return
@@ -163,6 +165,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                 "provider": self.server.upstream_config.provider,
                 "default_model": self.server.upstream_config.default_model,
                 "default_embedding_model": self.server.upstream_config.default_embedding_model,
+                "multi_tenant": self.server.multi_tenant,
                 "has_key": bool(self.server.upstream_config.api_key),
                 "timestamp": int(time.time())
             })
