@@ -6,7 +6,7 @@ import urllib.request
 import urllib.error
 import unittest
 from ai_sentinel.crypto import UpstreamConfig
-from ai_sentinel.server import create_server, build_upstream_target
+from ai_sentinel.server import create_server, build_upstream_target, extract_client_token
 
 class TestSentinelServer(unittest.TestCase):
     @classmethod
@@ -211,7 +211,13 @@ class TestSentinelServer(unittest.TestCase):
         self.assertEqual(root_data.get("provider"), "azure")
         self.assertEqual(root_data.get("default_model"), "gpt-4o-mini")
         self.assertEqual(root_data.get("default_embedding_model"), "text-embedding-3-large")
+        self.assertIs(root_data.get("multi_tenant"), False)
         self.assertTrue(len(root_data.get("endpoints", [])) >= 10)
+
+        # Health includes multi_tenant boolean
+        with urllib.request.urlopen(f"http://{self.host}:{self.port}/health") as resp:
+            health_data = json.loads(resp.read().decode())
+        self.assertIs(health_data.get("multi_tenant"), False)
 
         # 2. OpenAPI 3.1.0 schema
         with urllib.request.urlopen(f"http://{self.host}:{self.port}/openapi.json") as resp:
@@ -222,6 +228,11 @@ class TestSentinelServer(unittest.TestCase):
         self.assertEqual(spec.get("openapi"), "3.1.0")
         self.assertEqual(spec.get("info", {}).get("title"), "AI Sentinel Proxy API")
         self.assertIn("XMockMode", spec.get("components", {}).get("parameters", {}))
+        sec_schemes = spec.get("components", {}).get("securitySchemes", {})
+        self.assertIn("BearerAuth", sec_schemes)
+        self.assertIn("ApiKeyAuth", sec_schemes)
+        self.assertIn("401", spec["paths"]["/v1/chat/completions"]["post"]["responses"])
+        self.assertIn("401", spec["paths"]["/v1/embeddings"]["post"]["responses"])
         self.assertIn("ChatCompletionRequest", spec.get("components", {}).get("schemas", {}))
         self.assertIn("EmbeddingRequest", spec.get("components", {}).get("schemas", {}))
 
@@ -254,6 +265,17 @@ class TestSentinelServer(unittest.TestCase):
             # Zero external CDN script/stylesheet references
             self.assertNotIn("https://", html)
             self.assertNotIn("http://", html)
+
+    def test_extract_client_token_header_invariants(self):
+        self.assertEqual(extract_client_token({"Authorization": "Bearer sk-snt-abc"}), "sk-snt-abc")
+        self.assertEqual(extract_client_token({"Authorization": "bearer   sk-snt-xyz  "}), "sk-snt-xyz")
+        self.assertEqual(extract_client_token({"api-key": " sk-snt-az "}), "sk-snt-az")
+        self.assertEqual(
+            extract_client_token({"Authorization": "Basic dXNlcjpwYXNz", "api-key": "sk-snt-fallback"}),
+            "sk-snt-fallback",
+        )
+        self.assertIsNone(extract_client_token({"Authorization": "Bearer   "}))
+        self.assertIsNone(extract_client_token({}))
 
 if __name__ == '__main__':
     unittest.main()

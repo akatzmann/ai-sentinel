@@ -1,10 +1,13 @@
 import json
+import shutil
 import time
 import tempfile
 import threading
 import urllib.request
 import urllib.error
 import unittest
+import uuid
+from pathlib import Path
 from ai_sentinel.crypto import UpstreamConfig
 from ai_sentinel.ledger import CostLedger
 from ai_sentinel.server import create_server
@@ -259,6 +262,165 @@ class TestServerLedgerIntegration(unittest.TestCase):
             upstream.shutdown()
             upstream.server_close()
             live_ledger.close()
+
+
+class TestMultiTenantProxyAuthIntegration(unittest.TestCase):
+    def setUp(self):
+        self.tmp_root = Path(__file__).resolve().parent.parent / ".tmp" / f"mt-proxy-{uuid.uuid4().hex[:8]}"
+        self.tmp_root.mkdir(parents=True, exist_ok=True)
+        self.db_path = str(self.tmp_root / "mt_proxy.sqlite")
+        self.ledger = CostLedger(
+            db_path=self.db_path,
+            session_budget_usd=2.00,
+            daily_budget_usd=2.00,
+            max_daily_budget_usd=5.00,
+            multi_tenant=True,
+            max_rpm=100,
+        )
+        self.cfg = UpstreamConfig(
+            api_key="sk-upstream-secret",
+            endpoint="https://mock.openai.azure.com/",
+            provider="azure",
+            default_model="gpt-4o",
+            default_embedding_model="text-embedding-3-large",
+        )
+        self.server = create_server(
+            host="127.0.0.1",
+            port=0,
+            upstream_config=self.cfg,
+            ledger=self.ledger,
+            default_mock=False,
+            multi_tenant=True,
+        )
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.ledger.close()
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+
+    def _post(self, path: str, payload: dict, headers: dict):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", **headers},
+        )
+        return urllib.request.urlopen(req)
+
+    def test_rejects_missing_unknown_and_revoked_tokens_including_mock_header(self):
+        t1 = self.ledger.create_token("app-one")
+        raw_tok = t1["token"]
+
+        for path, body in (
+            ("/v1/chat/completions", {"messages": [{"role": "user", "content": "hi"}]}),
+            ("/v1/embeddings", {"input": ["hello"]}),
+        ):
+            # Missing token (even with X-Mock-Mode: true) -> 401
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._post(path, body, {"X-Mock-Mode": "true"})
+            self.assertEqual(ctx.exception.code, 401)
+            err = json.loads(ctx.exception.read().decode())
+            self.assertEqual(err["error"]["code"], "invalid_api_key")
+            self.assertEqual(err["error"]["type"], "authentication_error")
+
+            # Dummy / unknown Bearer token -> 401
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._post(path, body, {"Authorization": "Bearer sentinel-local", "X-Mock-Mode": "true"})
+            self.assertEqual(ctx.exception.code, 401)
+
+        # Valid Bearer token with X-Mock-Mode: true succeeds and attributes mock call
+        with self._post(
+            "/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "ok"}]},
+            {"Authorization": f"Bearer {raw_tok}", "X-Mock-Mode": "true"},
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # Valid Azure api-key header succeeds on embeddings
+        with self._post(
+            "/v1/embeddings",
+            {"input": ["azure auth"]},
+            {"api-key": raw_tok, "X-Mock-Mode": "true"},
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # Live revoke takes effect immediately on next request
+        self.ledger.revoke_token("app-one")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post(
+                "/v1/chat/completions",
+                {"messages": [{"role": "user", "content": "after revoke"}]},
+                {"Authorization": f"Bearer {raw_tok}", "X-Mock-Mode": "true"},
+            )
+        self.assertEqual(ctx.exception.code, 401)
+
+    def test_budget_endpoint_caller_scoped_and_three_gate_http_enforcement(self):
+        t_shared = self.ledger.create_token("shared-app")
+        t_custom = self.ledger.create_token("custom-app", daily_budget_usd=5.00)
+
+        # Exhaust $2.00 shared pool
+        self.ledger.record("gpt-4o", 0, 200_000, is_mock=False, token_record=t_shared)
+
+        # Shared token is blocked (429), custom token is still allowed (200)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post(
+                "/v1/chat/completions",
+                {"messages": [{"role": "user", "content": "over shared"}]},
+                {"Authorization": f"Bearer {t_shared['token']}", "X-Mock-Mode": "true"},
+            )
+        self.assertEqual(ctx.exception.code, 429)
+
+        with self._post(
+            "/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "custom allowed"}]},
+            {"Authorization": f"Bearer {t_custom['token']}", "X-Mock-Mode": "true"},
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+
+        # Unauthenticated GET /budget returns aggregate without token section
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/budget") as resp:
+            agg = json.loads(resp.read().decode())
+            self.assertTrue(agg["multi_tenant"])
+            self.assertEqual(agg["max_daily_budget_usd"], 5.00)
+            self.assertNotIn("token", agg)
+
+        # Authenticated GET /budget includes caller-scoped token stats
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/budget",
+            headers={"Authorization": f"Bearer {t_custom['token']}"},
+        )
+        with urllib.request.urlopen(req) as resp:
+            scoped = json.loads(resp.read().decode())
+            self.assertEqual(scoped["token"]["label"], "custom-app")
+            self.assertEqual(scoped["token"]["scope"], "custom")
+            self.assertAlmostEqual(scoped["token"]["daily_remaining_usd"], 3.00, places=4)
+
+    def test_server_level_default_mock_stays_open_even_with_multi_tenant(self):
+        mock_server = create_server(
+            host="127.0.0.1",
+            port=0,
+            upstream_config=self.cfg,
+            ledger=self.ledger,
+            default_mock=True,
+            multi_tenant=True,
+        )
+        mock_port = mock_server.server_address[1]
+        threading.Thread(target=mock_server.serve_forever, daemon=True).start()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{mock_port}/v1/chat/completions",
+                data=json.dumps({"messages": [{"role": "user", "content": "open mock"}]}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req) as resp:
+                self.assertEqual(resp.status, 200)
+        finally:
+            mock_server.shutdown()
+            mock_server.server_close()
+
 
 if __name__ == '__main__':
     unittest.main()
