@@ -83,7 +83,8 @@ Simply point `base_url` to the Sentinel proxy:
 ```python
 from openai import OpenAI
 
-# Connect to local Sentinel proxy (no upstream key needed!)
+# Connect to local Sentinel proxy (no upstream key needed!
+# When --multi-tenant is enabled, replace api_key with a token from `./start.sh token create <label>`)
 client = OpenAI(
     base_url="http://localhost:8088/v1",
     api_key="sentinel-local"
@@ -168,9 +169,9 @@ curl -X POST http://localhost:8088/v1/chat/completions \
 - `POST /v1/embeddings`: Standard OpenAI embeddings endpoint (single string or batch list, deterministic unit-normalized vectors in mock mode).
 - `POST /hf/v1/embeddings`: Hugging Face router embeddings endpoint.
 - `POST /openai/deployments/{deployment}/embeddings`: Azure OpenAI compatible embeddings endpoint.
-- `GET /health`: Health probe reporting provider, default chat/embedding models, key status, and timestamp.
-- `GET /budget`: Budget status with session spend, daily spend, remaining limits, and transaction counts.
-- `GET /metrics`: Detailed token metrics and transaction counts grouped by model.
+- `GET /health`: Health probe reporting provider, default chat/embedding models, `multi_tenant` and `default_mock` flags, key status, and timestamp.
+- `GET /budget`: Budget status with session/daily spend, global ceilings, shared-pool totals, transaction counts, and caller-scoped `token` breakdown when authenticated.
+- `GET /metrics`: Detailed token metrics and transaction counts grouped by model and by registered token (zero secrets).
 - `GET /v1/models`: OpenAI-compatible model listing (chat and embedding models).
 
 ---

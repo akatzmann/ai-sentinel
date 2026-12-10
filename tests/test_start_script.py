@@ -107,6 +107,11 @@ class TestStartScriptCLI(unittest.TestCase):
         self.assertIn("SENTINEL_MAX_DAILY_BUDGET_USD=5.00", out)
         self.assertIn("SENTINEL_MAX_SESSION_BUDGET_USD=5.00", out)
 
+        # Whitespace-padded SENTINEL_MULTI_TENANT env var trims cleanly
+        res_ws = self._run("start", "--dry-run", "--mock", env={"SENTINEL_MULTI_TENANT": "  true  "})
+        self.assertEqual(res_ws.returncode, 0, msg=res_ws.stderr)
+        self.assertIn("SENTINEL_MULTI_TENANT=true", res_ws.stdout)
+
     def test_dry_run_token_passthrough(self):
         res = self._run(
             "token",
@@ -116,16 +121,21 @@ class TestStartScriptCLI(unittest.TestCase):
             "--name", "nonexistent-sentinel-dryrun",
             "--volume", "demo_vol",
             "--dry-run",
+            env={"SENTINEL_DAILY_BUDGET_USD": "2.00", "SENTINEL_MAX_DAILY_BUDGET_USD": "5.00"},
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         out = res.stdout
-        self.assertIn("run --rm -v demo_vol:/data ai-sentinel:latest token create app-demo --daily 3.00", out)
+        self.assertIn("SENTINEL_DAILY_BUDGET_USD=2.00", out)
+        self.assertIn("SENTINEL_MAX_DAILY_BUDGET_USD=5.00", out)
+        self.assertIn("-v demo_vol:/data", out)
+        self.assertIn("ai-sentinel:latest token create app-demo --daily 3.00", out)
 
     def test_live_podman_replace_status_and_stop_e2e(self):
         name = "test-ai-sentinel-start-cli"
         port = "28089"
+        vol = "test_ai_sentinel_start_cli_data"
         try:
-            res = self._run("replace", "--build", "--mock", "--name", name, "--port", port)
+            res = self._run("replace", "--build", "--mock", "--name", name, "--port", port, "--volume", vol)
             self.assertEqual(res.returncode, 0, msg=f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
 
             status = self._run("status", "--name", name, "--port", port)
@@ -143,10 +153,26 @@ class TestStartScriptCLI(unittest.TestCase):
                 data = json.loads(resp.read().decode())
                 self.assertEqual(len(data["data"][0]["embedding"]), 3072)
 
+            # Live running-container `./start.sh token` exec branch verification
+            tok_create = self._run("token", "create", "start-cli-e2e-app", "--json", "--name", name, "--volume", vol)
+            self.assertEqual(tok_create.returncode, 0, msg=tok_create.stderr)
+            created_tok = json.loads(tok_create.stdout)
+            self.assertTrue(created_tok["token"].startswith("sk-snt-"))
+
+            tok_list = self._run("token", "list", "--json", "--name", name, "--volume", vol)
+            self.assertEqual(tok_list.returncode, 0, msg=tok_list.stderr)
+            labels = [t["label"] for t in json.loads(tok_list.stdout)]
+            self.assertIn("start-cli-e2e-app", labels)
+
+            tok_rev = self._run("token", "revoke", "start-cli-e2e-app", "--json", "--name", name, "--volume", vol)
+            self.assertEqual(tok_rev.returncode, 0, msg=tok_rev.stderr)
+            self.assertFalse(json.loads(tok_rev.stdout)["enabled"])
+
             stop = self._run("stop", "--name", name)
             self.assertEqual(stop.returncode, 0, msg=stop.stdout + stop.stderr)
         finally:
             self._run("stop", "--name", name)
+            subprocess.run(["podman", "volume", "rm", "-f", vol], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":

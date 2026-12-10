@@ -174,8 +174,11 @@ class TestContainerMultiTenantE2E(unittest.TestCase):
             except Exception:
                 time.sleep(0.2)
         if not ready:
+            logs = subprocess.run(["podman", "logs", cls.container_name], capture_output=True, text=True)
             cls.tearDownClass()
-            raise RuntimeError("Multi-tenant container failed to become healthy")
+            raise RuntimeError(
+                f"Multi-tenant container failed to become healthy. Logs:\n{logs.stdout}\n{logs.stderr}"
+            )
 
     @classmethod
     def tearDownClass(cls):

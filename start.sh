@@ -275,7 +275,9 @@ do_start() {
   if [[ -n "$UPSTREAM_ENDPOINT" ]]; then
     args+=(-e "UPSTREAM_ENDPOINT=${UPSTREAM_ENDPOINT}")
   fi
-  case "${MULTI_TENANT,,}" in
+  local mt_trimmed="${MULTI_TENANT#"${MULTI_TENANT%%[![:space:]]*}"}"
+  mt_trimmed="${mt_trimmed%"${mt_trimmed##*[![:space:]]}"}"
+  case "${mt_trimmed,,}" in
     1|true|yes)
       args+=(-e "SENTINEL_MULTI_TENANT=true")
       ;;
@@ -348,7 +350,12 @@ for path in ('/health', '/budget'):
     if "$RT" ps --filter "name=^${CONTAINER_NAME}$" --filter "status=running" --format '{{.Names}}' 2>/dev/null | grep -qxF "$CONTAINER_NAME"; then
       run_cmd "$RT" exec "$CONTAINER_NAME" python3 -m ai_sentinel token "${TOKEN_ARGS[@]}"
     else
-      run_cmd "$RT" run --rm -v "${DATA_VOLUME}:/data" "$IMAGE" token "${TOKEN_ARGS[@]}"
+      token_run_args=("$RT" run --rm -v "${DATA_VOLUME}:/data" -e "SENTINEL_DAILY_BUDGET_USD=${DAILY_BUDGET}")
+      if [[ -n "$MAX_DAILY_BUDGET" ]]; then
+        token_run_args+=(-e "SENTINEL_MAX_DAILY_BUDGET_USD=${MAX_DAILY_BUDGET}")
+      fi
+      token_run_args+=("$IMAGE" token "${TOKEN_ARGS[@]}")
+      run_cmd "${token_run_args[@]}"
     fi
     ;;
 esac
