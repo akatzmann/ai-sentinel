@@ -331,5 +331,187 @@ class TestTokenStoreAndMigration(unittest.TestCase):
             ledger.close()
 
 
+class TestMultiTenantThreeGateBudget(unittest.TestCase):
+    def setUp(self):
+        self.tmp_root = Path(__file__).resolve().parent.parent / ".tmp" / f"mt-ledger-{uuid.uuid4().hex[:8]}"
+        self.tmp_root.mkdir(parents=True, exist_ok=True)
+        self.db_path = str(self.tmp_root / "mt_ledger.sqlite")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_root, ignore_errors=True)
+
+    def _spend(self, ledger: CostLedger, usd_amount: float, token_record=None) -> None:
+        """Records exact USD spend using gpt-4o ($10/1M completion => 100k tokens = $1.00)."""
+        completion_tokens = int(round(usd_amount * 100_000))
+        ledger.record(
+            model="gpt-4o",
+            prompt_tokens=0,
+            completion_tokens=completion_tokens,
+            is_mock=False,
+            token_record=token_record,
+        )
+
+    def test_shared_pool_custom_exemption_and_global_ceiling_example(self):
+        # Example: Shared pool = $2.00/day & session; T1..T3 shared; T4 custom $5.00/day; Global max = $5.00
+        ledger = CostLedger(
+            db_path=self.db_path,
+            session_budget_usd=2.00,
+            daily_budget_usd=2.00,
+            max_daily_budget_usd=5.00,
+            multi_tenant=True,
+            max_rpm=100,
+        )
+        try:
+            t1 = ledger.create_token("t1")
+            t2 = ledger.create_token("t2")
+            t3 = ledger.create_token("t3")
+            t4 = ledger.create_token("t4", daily_budget_usd=5.00)
+
+            # T1 + T2 exhaust $2.00 shared pool
+            self._spend(ledger, 1.20, token_record=t1)
+            self._spend(ledger, 0.80, token_record=t2)
+
+            # T3 (shared) is now blocked by shared pool cap
+            allowed, reason = ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t3)
+            self.assertFalse(allowed)
+            self.assertIn("Shared", reason)
+
+            # T4 (custom $5.00) is exempt from shared pool and still allowed up to remaining $3.00 global
+            allowed, reason = ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t4)
+            self.assertTrue(allowed, msg=reason)
+
+            # T4 spends $2.95 (total global = $4.95); still allowed tiny call, then hits $5.00 ceiling
+            self._spend(ledger, 2.95, token_record=t4)
+            self._spend(ledger, 0.05, token_record=t4)
+
+            allowed, reason = ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t4)
+            self.assertFalse(allowed)
+            self.assertIn("Global daily", reason)
+
+            # Budget overview preserves legacy keys + adds multi-tenant & caller-scoped token view
+            overview = ledger.get_budget_overview(token_record=t4)
+            self.assertTrue(overview["multi_tenant"])
+            self.assertEqual(overview["max_daily_budget_usd"], 5.00)
+            self.assertAlmostEqual(overview["shared_daily_spend_usd"], 2.00, places=4)
+            self.assertAlmostEqual(overview["daily_spend_usd"], 5.00, places=4)
+            self.assertEqual(overview["token"]["label"], "t4")
+            self.assertEqual(overview["token"]["scope"], "custom")
+            self.assertAlmostEqual(overview["token"]["daily_spend_usd"], 3.00, places=4)
+            self.assertEqual(overview["token"]["daily_remaining_usd"], 0.0)
+            self.assertNotIn("token_hash", json.dumps(overview))
+        finally:
+            ledger.close()
+
+    def test_custom_token_spend_cuts_off_shared_tokens_at_global_ceiling(self):
+        ledger = CostLedger(
+            db_path=self.db_path,
+            session_budget_usd=2.00,
+            daily_budget_usd=2.00,
+            max_daily_budget_usd=5.00,
+            multi_tenant=True,
+            max_rpm=100,
+        )
+        try:
+            t1 = ledger.create_token("t1")
+            t4 = ledger.create_token("t4", daily_budget_usd=5.00)
+
+            # T4 spends $4.00 -> only $1.00 left globally even though shared pool is $0/$2
+            self._spend(ledger, 4.00, token_record=t4)
+            self.assertTrue(ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t1)[0])
+
+            # T1 spends $1.00 -> global ceiling hit ($5.00), T1 now blocked
+            self._spend(ledger, 1.00, token_record=t1)
+            allowed, reason = ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t1)
+            self.assertFalse(allowed)
+            self.assertIn("Global daily", reason)
+        finally:
+            ledger.close()
+
+    def test_global_ceiling_defaults_fail_closed_to_daily_budget(self):
+        ledger = CostLedger(
+            db_path=self.db_path,
+            session_budget_usd=2.00,
+            daily_budget_usd=2.00,
+            multi_tenant=True,
+            max_rpm=100,
+        )
+        try:
+            self.assertEqual(ledger.max_daily_budget_usd, 2.00)
+            t4 = ledger.create_token("t4", daily_budget_usd=5.00)
+            self._spend(ledger, 2.00, token_record=t4)
+            allowed, reason = ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t4)
+            self.assertFalse(allowed)
+            self.assertIn("Global daily", reason)
+        finally:
+            ledger.close()
+
+    def test_per_token_cap_and_optional_global_session_cap(self):
+        ledger = CostLedger(
+            db_path=self.db_path,
+            session_budget_usd=2.00,
+            daily_budget_usd=2.00,
+            max_daily_budget_usd=10.00,
+            max_session_budget_usd=3.00,
+            multi_tenant=True,
+            max_rpm=100,
+        )
+        try:
+            t_small = ledger.create_token("t-small", daily_budget_usd=1.00, session_budget_usd=0.50)
+            t_big = ledger.create_token("t-big", daily_budget_usd=8.00)
+
+            self._spend(ledger, 0.50, token_record=t_small)
+            allowed, reason = ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t_small)
+            self.assertFalse(allowed)
+            self.assertIn("Token session", reason)
+
+            # Global session cap ($3.00) cuts off t_big after $2.50 more ($3.00 total)
+            self._spend(ledger, 2.50, token_record=t_big)
+            allowed, reason = ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t_big)
+            self.assertFalse(allowed)
+            self.assertIn("Global session", reason)
+        finally:
+            ledger.close()
+
+    def test_immutable_budget_scope_and_conservation_invariant(self):
+        ledger = CostLedger(
+            db_path=self.db_path,
+            session_budget_usd=2.00,
+            daily_budget_usd=2.00,
+            max_daily_budget_usd=5.00,
+            multi_tenant=True,
+            max_rpm=100,
+        )
+        try:
+            t1 = ledger.create_token("t1")
+            t4 = ledger.create_token("t4", daily_budget_usd=5.00)
+
+            # T4 records $2.50 while custom-capped, then is switched back to shared pool
+            self._spend(ledger, 2.50, token_record=t4)
+            t4_shared = ledger.update_token("t4", clear_daily=True, clear_session=True)
+            self.assertEqual(t4_shared["scope"], "shared")
+
+            # Shared pool spend MUST still be $0.00 (prior custom spend stays immutable in custom bucket)
+            self.assertAlmostEqual(ledger.get_shared_daily_spend(), 0.0, places=6)
+            self.assertTrue(ledger.check_allowance("gpt-4o", estimated_tokens=1500, token_record=t1)[0])
+
+            # Now T4 (as shared) spends $0.50 and T1 spends $0.25 -> shared=$0.75, custom=$2.50, total=$3.25
+            self._spend(ledger, 0.50, token_record=t4_shared)
+            self._spend(ledger, 0.25, token_record=t1)
+            shared_24h = ledger.get_shared_daily_spend()
+            total_24h = ledger.get_daily_spend()
+            self.assertAlmostEqual(shared_24h, 0.75, places=6)
+            self.assertAlmostEqual(total_24h, 3.25, places=6)
+
+            # Metrics overview includes per-token breakdown without leaking hashes
+            metrics = ledger.get_metrics_overview()
+            self.assertIn("tokens", metrics)
+            by_label = {item["label"]: item for item in metrics["tokens"]}
+            self.assertAlmostEqual(by_label["t4"]["cost_usd"], 3.00, places=5)
+            self.assertAlmostEqual(by_label["t1"]["cost_usd"], 0.25, places=5)
+            self.assertNotIn("token_hash", json.dumps(metrics))
+        finally:
+            ledger.close()
+
+
 if __name__ == '__main__':
     unittest.main()
