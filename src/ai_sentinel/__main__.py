@@ -4,9 +4,24 @@ import os
 import signal
 import sys
 from typing import List, Optional, Tuple
+from ai_sentinel import __version__
 from ai_sentinel.crypto import FernetKeyManager
 from ai_sentinel.ledger import CostLedger
 from ai_sentinel.server import create_server
+
+
+def _env_float(name: str, default: Optional[float]) -> Optional[float]:
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    return float(raw)
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    return int(raw)
 
 
 def _parse_budget_or_shared(raw: Optional[str]) -> Tuple[Optional[float], bool]:
@@ -84,9 +99,10 @@ def run_token_cli(argv: List[str]) -> int:
 
     args = parser.parse_args(argv)
     data_dir = args.data_dir or default_data_dir
-    ledger = CostLedger(db_path=os.path.join(data_dir, "sentinel_ledger.sqlite"))
+    ledger: Optional[CostLedger] = None
 
     try:
+        ledger = CostLedger(db_path=os.path.join(data_dir, "sentinel_ledger.sqlite"))
         if args.action == "create":
             created = ledger.create_token(
                 label=args.label,
@@ -163,7 +179,8 @@ def run_token_cli(argv: List[str]) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     finally:
-        ledger.close()
+        if ledger is not None:
+            ledger.close()
 
     return 1
 
@@ -177,21 +194,20 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.getenv("SENTINEL_PORT", "8088")), help="Port to bind")
     parser.add_argument("--key-file", default=os.getenv("SENTINEL_KEY_FILE", "/keys/oai_key.enc"), help="Path to Fernet encrypted key file")
     parser.add_argument("--data-dir", default=os.getenv("SENTINEL_DATA_DIR", "/data"), help="Directory for SQLite ledger")
-    parser.add_argument("--mock", action="store_true", default=os.getenv("SENTINEL_DEFAULT_MOCK", "").lower() == "true", help="Run in mock mode")
-    parser.add_argument("--session-budget", type=float, default=float(os.getenv("SENTINEL_SESSION_BUDGET_USD", "0.10")), help="Session spend limit USD")
-    parser.add_argument("--daily-budget", type=float, default=float(os.getenv("SENTINEL_DAILY_BUDGET_USD", "1.00")), help="Daily spend limit USD")
-    env_max_daily = os.getenv("SENTINEL_MAX_DAILY_BUDGET_USD")
-    parser.add_argument("--max-daily-budget", type=float, default=float(env_max_daily) if env_max_daily else None, help="Global absolute daily spend limit USD across all tokens (defaults to daily budget)")
-    env_max_session = os.getenv("SENTINEL_MAX_SESSION_BUDGET_USD")
-    parser.add_argument("--max-session-budget", type=float, default=float(env_max_session) if env_max_session else None, help="Optional global absolute session spend limit USD across all tokens")
+    parser.add_argument("--mock", action="store_true", default=os.getenv("SENTINEL_DEFAULT_MOCK", "").strip().lower() == "true", help="Run in mock mode")
+    parser.add_argument("--session-budget", type=float, default=_env_float("SENTINEL_SESSION_BUDGET_USD", 0.10), help="Session spend limit USD")
+    parser.add_argument("--daily-budget", type=float, default=_env_float("SENTINEL_DAILY_BUDGET_USD", 1.00), help="Daily spend limit USD")
+    parser.add_argument("--max-daily-budget", type=float, default=_env_float("SENTINEL_MAX_DAILY_BUDGET_USD", None), help="Global absolute daily spend limit USD across all tokens (defaults to daily budget)")
+    parser.add_argument("--max-session-budget", type=float, default=_env_float("SENTINEL_MAX_SESSION_BUDGET_USD", None), help="Optional global absolute session spend limit USD across all tokens")
     parser.add_argument("--multi-tenant", action="store_true", default=os.getenv("SENTINEL_MULTI_TENANT", "").strip().lower() in ("1", "true", "yes"), help="Require persistent client tokens for inference requests")
-    parser.add_argument("--max-rpm", type=int, default=int(os.getenv("SENTINEL_RATE_LIMIT_RPM", "30")), help="Rate limit in requests per minute")
+    parser.add_argument("--max-rpm", type=int, default=_env_int("SENTINEL_RATE_LIMIT_RPM", 30), help="Rate limit in requests per minute")
 
     args = parser.parse_args()
+    explicit_mock = bool(args.mock)
 
     effective_max_daily = args.max_daily_budget if args.max_daily_budget is not None else args.daily_budget
     print(f"============================================================")
-    print(f"  AI Sentinel Proxy v0.1.0")
+    print(f"  AI Sentinel Proxy v{__version__}")
     print(f"  Binding: {args.host}:{args.port}")
     print(f"  Multi-Tenant: {args.multi_tenant} | Session: ${args.session_budget:.2f} | Daily: ${args.daily_budget:.2f} | Max Daily: ${effective_max_daily:.2f} | Max RPM: {args.max_rpm}")
     print(f"============================================================")
@@ -223,7 +239,7 @@ def main():
     )
     print(f"[ledger] SQLite audit ledger active at: {ledger_db}")
 
-    # Launch HTTP Server
+    # Launch HTTP Server (only explicit --mock relaxes multi-tenant 401 enforcement)
     server = create_server(
         host=args.host,
         port=args.port,
@@ -231,6 +247,7 @@ def main():
         ledger=ledger,
         default_mock=args.mock,
         multi_tenant=args.multi_tenant,
+        allow_unauth_mock=explicit_mock,
     )
 
     def handle_signal(sig, frame):

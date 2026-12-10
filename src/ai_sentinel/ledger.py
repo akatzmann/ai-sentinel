@@ -106,38 +106,42 @@ class CostLedger:
     def __init__(
         self,
         db_path: str = "/data/sentinel_ledger.sqlite",
-        session_budget_usd: float = 0.10,
-        daily_budget_usd: float = 1.00,
-        max_rpm: int = 30,
+        session_budget_usd: Optional[float] = None,
+        daily_budget_usd: Optional[float] = None,
+        max_rpm: Optional[int] = None,
         max_daily_budget_usd: Optional[float] = None,
         max_session_budget_usd: Optional[float] = None,
         multi_tenant: Optional[bool] = None,
     ):
         self.db_path = db_path
-        self.session_budget_usd = float(os.getenv("SENTINEL_SESSION_BUDGET_USD", session_budget_usd))
-        self.daily_budget_usd = float(os.getenv("SENTINEL_DAILY_BUDGET_USD", daily_budget_usd))
-        self.max_rpm = int(os.getenv("SENTINEL_RATE_LIMIT_RPM", max_rpm))
+        self.session_budget_usd: float = self._resolve_budget_arg(
+            "session_budget_usd", session_budget_usd, "SENTINEL_SESSION_BUDGET_USD", 0.10
+        )
+        self.daily_budget_usd: float = self._resolve_budget_arg(
+            "daily_budget_usd", daily_budget_usd, "SENTINEL_DAILY_BUDGET_USD", 1.00
+        )
+        self.max_rpm: int = self._resolve_non_negative_int_arg(
+            "max_rpm", max_rpm, "SENTINEL_RATE_LIMIT_RPM", 30
+        )
 
         if multi_tenant is None:
             self.multi_tenant = os.getenv("SENTINEL_MULTI_TENANT", "").strip().lower() in ("1", "true", "yes")
         else:
             self.multi_tenant = bool(multi_tenant)
 
-        env_max_daily = os.getenv("SENTINEL_MAX_DAILY_BUDGET_USD")
-        if max_daily_budget_usd is not None:
-            resolved_max_daily = self._validate_budget_value("max_daily_budget_usd", max_daily_budget_usd)
-        elif env_max_daily is not None and env_max_daily.strip() != "":
-            resolved_max_daily = self._validate_budget_value("max_daily_budget_usd", float(env_max_daily))
-        else:
-            resolved_max_daily = self.daily_budget_usd
-        self.max_daily_budget_usd: float = float(resolved_max_daily)
+        self.max_daily_budget_usd: float = self._resolve_budget_arg(
+            "max_daily_budget_usd",
+            max_daily_budget_usd,
+            "SENTINEL_MAX_DAILY_BUDGET_USD",
+            self.daily_budget_usd,
+        )
 
-        env_max_session = os.getenv("SENTINEL_MAX_SESSION_BUDGET_USD")
+        env_max_session = (os.getenv("SENTINEL_MAX_SESSION_BUDGET_USD") or "").strip()
         if max_session_budget_usd is not None:
             self.max_session_budget_usd: Optional[float] = self._validate_budget_value(
                 "max_session_budget_usd", max_session_budget_usd
             )
-        elif env_max_session is not None and env_max_session.strip() != "":
+        elif env_max_session:
             self.max_session_budget_usd = self._validate_budget_value(
                 "max_session_budget_usd", float(env_max_session)
             )
@@ -228,6 +232,37 @@ class CostLedger:
         parsed = float(value)
         if not math.isfinite(parsed) or parsed < 0.0:
             raise ValueError(f"{field_name} must be a finite non-negative number (got {parsed})")
+        return parsed
+
+    @classmethod
+    def _resolve_budget_arg(
+        cls,
+        field_name: str,
+        explicit_value: Optional[float],
+        env_var: str,
+        default_value: float,
+    ) -> float:
+        if explicit_value is not None:
+            return float(cls._validate_budget_value(field_name, explicit_value))
+        raw_env = (os.getenv(env_var) or "").strip()
+        if raw_env:
+            return float(cls._validate_budget_value(field_name, float(raw_env)))
+        return float(cls._validate_budget_value(field_name, default_value))
+
+    @staticmethod
+    def _resolve_non_negative_int_arg(
+        field_name: str,
+        explicit_value: Optional[int],
+        env_var: str,
+        default_value: int,
+    ) -> int:
+        if explicit_value is not None:
+            parsed = int(explicit_value)
+        else:
+            raw_env = (os.getenv(env_var) or "").strip()
+            parsed = int(raw_env) if raw_env else int(default_value)
+        if parsed < 0:
+            raise ValueError(f"{field_name} must be a non-negative integer (got {parsed})")
         return parsed
 
     @classmethod
@@ -474,62 +509,53 @@ class CostLedger:
 
         return cost
 
+    @staticmethod
+    def _sum_spend(
+        conn: sqlite3.Connection,
+        since: float,
+        budget_scope: Optional[str] = None,
+        token_id: Optional[int] = None,
+    ) -> float:
+        clauses = ["timestamp >= ?", "is_mock = 0"]
+        params: List[Any] = [since]
+        if budget_scope is not None:
+            clauses.append("budget_scope = ?")
+            params.append(budget_scope)
+        if token_id is not None:
+            clauses.append("token_id = ?")
+            params.append(int(token_id))
+        sql = f"SELECT COALESCE(SUM(cost_usd), 0.0) FROM transactions WHERE {' AND '.join(clauses)};"
+        return float(conn.execute(sql, params).fetchone()[0])
+
     def get_session_spend(self) -> float:
         """Returns total USD spend during the current server session."""
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM transactions WHERE timestamp >= ? AND is_mock = 0;",
-                (self.session_start,)
-            )
-            return float(cursor.fetchone()[0])
+            return self._sum_spend(conn, self.session_start)
 
     def get_daily_spend(self) -> float:
         """Returns total USD spend in the rolling 24-hour window."""
-        cutoff_24h = time.time() - 86400.0
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM transactions WHERE timestamp >= ? AND is_mock = 0;",
-                (cutoff_24h,)
-            )
-            return float(cursor.fetchone()[0])
+            return self._sum_spend(conn, time.time() - 86400.0)
 
     def get_shared_session_spend(self) -> float:
         """Returns live USD spend attributed to the shared pool during the current session."""
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM transactions WHERE timestamp >= ? AND is_mock = 0 AND budget_scope = 'shared';",
-                (self.session_start,),
-            )
-            return float(cursor.fetchone()[0])
+            return self._sum_spend(conn, self.session_start, budget_scope="shared")
 
     def get_shared_daily_spend(self) -> float:
         """Returns live USD spend attributed to the shared pool in the rolling 24-hour window."""
-        cutoff_24h = time.time() - 86400.0
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM transactions WHERE timestamp >= ? AND is_mock = 0 AND budget_scope = 'shared';",
-                (cutoff_24h,),
-            )
-            return float(cursor.fetchone()[0])
+            return self._sum_spend(conn, time.time() - 86400.0, budget_scope="shared")
 
     def get_token_session_spend(self, token_id: int) -> float:
         """Returns live USD spend for a single token during the current session."""
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM transactions WHERE timestamp >= ? AND is_mock = 0 AND token_id = ?;",
-                (self.session_start, int(token_id)),
-            )
-            return float(cursor.fetchone()[0])
+            return self._sum_spend(conn, self.session_start, token_id=token_id)
 
     def get_token_daily_spend(self, token_id: int) -> float:
         """Returns live USD spend for a single token in the rolling 24-hour window."""
-        cutoff_24h = time.time() - 86400.0
         with self._get_connection() as conn:
-            cursor = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM transactions WHERE timestamp >= ? AND is_mock = 0 AND token_id = ?;",
-                (cutoff_24h, int(token_id)),
-            )
-            return float(cursor.fetchone()[0])
+            return self._sum_spend(conn, time.time() - 86400.0, token_id=token_id)
 
     def check_allowance(
         self,
@@ -537,8 +563,9 @@ class CostLedger:
         estimated_tokens: int = 1500,
         token_record: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, str]:
-        """Checks rate limit and budget caps before dispatching an upstream request."""
+        """Checks rate limit and budget caps atomically over a single SQLite snapshot."""
         now = time.time()
+        cutoff_24h = now - 86400.0
 
         with self.lock:
             # Check Rate Limit (RPM)
@@ -550,94 +577,104 @@ class CostLedger:
             # Estimate cost of pending request
             estimated_cost = self.calculate_cost(model, estimated_tokens // 2, estimated_tokens // 2, is_mock=False)
 
-            if not self.multi_tenant or token_record is None:
-                session_spend = self.get_session_spend()
-                if (session_spend + estimated_cost) > self.session_budget_usd:
+            with self._get_connection() as conn:
+                if not self.multi_tenant or token_record is None:
+                    session_spend = self._sum_spend(conn, self.session_start)
+                    if (session_spend + estimated_cost) > self.session_budget_usd:
+                        return (
+                            False,
+                            f"Session budget ceiling of ${self.session_budget_usd:.2f} exceeded "
+                            f"(current spend: ${session_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                        )
+
+                    daily_spend = self._sum_spend(conn, cutoff_24h)
+                    if (daily_spend + estimated_cost) > self.daily_budget_usd:
+                        return (
+                            False,
+                            f"Daily budget ceiling of ${self.daily_budget_usd:.2f} exceeded "
+                            f"(current 24h spend: ${daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                        )
+
+                    return True, "OK"
+
+                # Multi-tenant Gate 3 (hard fail-closed global ceiling across all tokens)
+                total_daily_spend = self._sum_spend(conn, cutoff_24h)
+                if (total_daily_spend + estimated_cost) > self.max_daily_budget_usd:
                     return (
                         False,
-                        f"Session budget ceiling of ${self.session_budget_usd:.2f} exceeded "
-                        f"(current spend: ${session_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                        f"Global daily budget ceiling of ${self.max_daily_budget_usd:.2f} exceeded "
+                        f"(current 24h spend: ${total_daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
                     )
 
-                daily_spend = self.get_daily_spend()
-                if (daily_spend + estimated_cost) > self.daily_budget_usd:
-                    return (
-                        False,
-                        f"Daily budget ceiling of ${self.daily_budget_usd:.2f} exceeded "
-                        f"(current 24h spend: ${daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
-                    )
+                if self.max_session_budget_usd is not None:
+                    total_session_spend = self._sum_spend(conn, self.session_start)
+                    if (total_session_spend + estimated_cost) > self.max_session_budget_usd:
+                        return (
+                            False,
+                            f"Global session budget ceiling of ${self.max_session_budget_usd:.2f} exceeded "
+                            f"(current spend: ${total_session_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                        )
+
+                # Multi-tenant Gate 1 (custom-capped token) vs Gate 2 (shared pool token)
+                if token_record.get("scope") == "custom":
+                    token_id = int(token_record["id"])
+                    tok_session_cap = token_record.get("session_budget_usd")
+                    if tok_session_cap is not None:
+                        tok_session_spend = self._sum_spend(conn, self.session_start, token_id=token_id)
+                        if (tok_session_spend + estimated_cost) > float(tok_session_cap):
+                            return (
+                                False,
+                                f"Token session budget ceiling of ${float(tok_session_cap):.2f} exceeded "
+                                f"(current spend: ${tok_session_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                            )
+                    tok_daily_cap = token_record.get("daily_budget_usd")
+                    if tok_daily_cap is not None:
+                        tok_daily_spend = self._sum_spend(conn, cutoff_24h, token_id=token_id)
+                        if (tok_daily_spend + estimated_cost) > float(tok_daily_cap):
+                            return (
+                                False,
+                                f"Token daily budget ceiling of ${float(tok_daily_cap):.2f} exceeded "
+                                f"(current 24h spend: ${tok_daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                            )
+                else:
+                    shared_session_spend = self._sum_spend(conn, self.session_start, budget_scope="shared")
+                    if (shared_session_spend + estimated_cost) > self.session_budget_usd:
+                        return (
+                            False,
+                            f"Shared session budget ceiling of ${self.session_budget_usd:.2f} exceeded "
+                            f"(current shared spend: ${shared_session_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                        )
+                    shared_daily_spend = self._sum_spend(conn, cutoff_24h, budget_scope="shared")
+                    if (shared_daily_spend + estimated_cost) > self.daily_budget_usd:
+                        return (
+                            False,
+                            f"Shared daily budget ceiling of ${self.daily_budget_usd:.2f} exceeded "
+                            f"(current shared 24h spend: ${shared_daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
+                        )
 
                 return True, "OK"
 
-            # Multi-tenant Gate 3 (checked first as hard fail-closed global ceiling across all tokens)
-            total_daily_spend = self.get_daily_spend()
-            if (total_daily_spend + estimated_cost) > self.max_daily_budget_usd:
-                return (
-                    False,
-                    f"Global daily budget ceiling of ${self.max_daily_budget_usd:.2f} exceeded "
-                    f"(current 24h spend: ${total_daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
-                )
-
-            if self.max_session_budget_usd is not None:
-                total_session_spend = self.get_session_spend()
-                if (total_session_spend + estimated_cost) > self.max_session_budget_usd:
-                    return (
-                        False,
-                        f"Global session budget ceiling of ${self.max_session_budget_usd:.2f} exceeded "
-                        f"(current spend: ${total_session_spend:.4f}, estimated: ${estimated_cost:.4f})"
-                    )
-
-            # Multi-tenant Gate 1 (custom-capped token) vs Gate 2 (shared pool token)
-            if token_record.get("scope") == "custom":
-                token_id = int(token_record["id"])
-                tok_session_cap = token_record.get("session_budget_usd")
-                if tok_session_cap is not None:
-                    tok_session_spend = self.get_token_session_spend(token_id)
-                    if (tok_session_spend + estimated_cost) > float(tok_session_cap):
-                        return (
-                            False,
-                            f"Token session budget ceiling of ${float(tok_session_cap):.2f} exceeded "
-                            f"(current spend: ${tok_session_spend:.4f}, estimated: ${estimated_cost:.4f})"
-                        )
-                tok_daily_cap = token_record.get("daily_budget_usd")
-                if tok_daily_cap is not None:
-                    tok_daily_spend = self.get_token_daily_spend(token_id)
-                    if (tok_daily_spend + estimated_cost) > float(tok_daily_cap):
-                        return (
-                            False,
-                            f"Token daily budget ceiling of ${float(tok_daily_cap):.2f} exceeded "
-                            f"(current 24h spend: ${tok_daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
-                        )
-            else:
-                shared_session_spend = self.get_shared_session_spend()
-                if (shared_session_spend + estimated_cost) > self.session_budget_usd:
-                    return (
-                        False,
-                        f"Shared session budget ceiling of ${self.session_budget_usd:.2f} exceeded "
-                        f"(current shared spend: ${shared_session_spend:.4f}, estimated: ${estimated_cost:.4f})"
-                    )
-                shared_daily_spend = self.get_shared_daily_spend()
-                if (shared_daily_spend + estimated_cost) > self.daily_budget_usd:
-                    return (
-                        False,
-                        f"Shared daily budget ceiling of ${self.daily_budget_usd:.2f} exceeded "
-                        f"(current shared 24h spend: ${shared_daily_spend:.4f}, estimated: ${estimated_cost:.4f})"
-                    )
-
-            return True, "OK"
-
     def get_budget_overview(self, token_record: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Returns comprehensive budget metrics, global ceilings, and optional caller-scoped token budget."""
-        session_spend = self.get_session_spend()
-        daily_spend = self.get_daily_spend()
-        shared_session_spend = self.get_shared_session_spend()
-        shared_daily_spend = self.get_shared_daily_spend()
+        """Returns snapshot-consistent budget metrics, global ceilings, and optional caller-scoped token budget."""
+        cutoff_24h = time.time() - 86400.0
+        with self.lock:
+            with self._get_connection() as conn:
+                session_spend = self._sum_spend(conn, self.session_start)
+                daily_spend = self._sum_spend(conn, cutoff_24h)
+                shared_session_spend = self._sum_spend(conn, self.session_start, budget_scope="shared")
+                shared_daily_spend = self._sum_spend(conn, cutoff_24h, budget_scope="shared")
 
-        with self._get_connection() as conn:
-            cursor = conn.execute("SELECT COUNT(*), SUM(is_mock) FROM transactions;")
-            row = cursor.fetchone()
-            total_trans = row[0] or 0
-            mock_trans = row[1] or 0
+                cursor = conn.execute("SELECT COUNT(*), SUM(is_mock) FROM transactions;")
+                row = cursor.fetchone()
+                total_trans = row[0] or 0
+                mock_trans = row[1] or 0
+
+                tok_daily_spend = 0.0
+                tok_session_spend = 0.0
+                if token_record is not None:
+                    token_id = int(token_record["id"])
+                    tok_daily_spend = self._sum_spend(conn, cutoff_24h, token_id=token_id)
+                    tok_session_spend = self._sum_spend(conn, self.session_start, token_id=token_id)
 
         global_daily_remaining = max(0.0, round(self.max_daily_budget_usd - daily_spend, 6))
         global_session_remaining = (
@@ -666,9 +703,6 @@ class CostLedger:
         }
 
         if token_record is not None:
-            token_id = int(token_record["id"])
-            tok_daily_spend = self.get_token_daily_spend(token_id)
-            tok_session_spend = self.get_token_session_spend(token_id)
             scope = token_record.get("scope", "shared")
 
             if scope == "custom":
