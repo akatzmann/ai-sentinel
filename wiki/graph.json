@@ -1,0 +1,144 @@
+{
+  "root": "openwiki",
+  "generatedAt": "2026-12-12T14:38:51.323Z",
+  "types": [
+    "ADR",
+    "Architecture Document",
+    "Implementation Caveat",
+    "Reference",
+    "Section"
+  ],
+  "nodes": [
+    {
+      "id": "adr/ADR-0001-zero-dependency-containerized-cost-sentinel",
+      "title": "ADR-0001: Zero-Dependency Containerized Cost Sentinel & Fernet In-Memory Key Containment",
+      "type": "Reference",
+      "description": "",
+      "tags": [],
+      "body": "# ADR-0001: Zero-Dependency Containerized Cost Sentinel & Fernet In-Memory Key Containment\n\n## Status\nAccepted (2026-11-07)\n\n## Context\nThird-party proxy frameworks like LiteLLM introduce severe supply-chain risks (e.g. remote code execution vulnerabilities) and heavy dependency bloat. At the same time, automated test suites and live development runs risk credential leakage and runaway API billing loops if upstream credentials are distributed across multiple projects.\n\n## Decision\n1. Implement a standalone, self-contained Python HTTP reverse proxy using strictly standard library modules (`http.server`, `urllib.request`, `sqlite3`, `json`) and `cryptography`.\n2. Encapsulate the proxy in a rootless Podman/Docker container with the encrypted key file mounted read-only at `/keys/oai_key.enc`.\n3. Decrypt the key in memory on container boot using Fernet derivation; downstream clients connect without credentials.\n4. Enforce fail-closed budget limits via an embedded SQLite ledger.\n\n## Consequences\n- **Positive:** Zero third-party proxy attack surface, <100MB container footprint, absolute key containment, deterministic $0.00 mock replay for CI.\n- **Negative:** Limited to OpenAI-compatible and Azure endpoints; complex multi-provider routing requires code additions.\n",
+      "size": 1276,
+      "links": [],
+      "backlinks": [
+        "adr/ADR-0002-opt-in-multi-tenant-token-guarding",
+        "architecture/ai-sentinel",
+        "index"
+      ]
+    },
+    {
+      "id": "adr/ADR-0002-opt-in-multi-tenant-token-guarding",
+      "title": "ADR-0002: Opt-In Multi-Tenant Client Token Guarding and Three-Gate USD Budgeting",
+      "type": "ADR",
+      "description": "Architecture decision to add backward-compatible multi-tenant client token auth over native OpenAI/Azure headers, shared-vs-custom per-token caps bounded by a global hard ceiling, and a zero-HTTP-surface SQLite token CLI.",
+      "tags": [
+        "adr",
+        "ai-sentinel",
+        "multi-tenant",
+        "security",
+        "budgeting"
+      ],
+      "body": "\n# ADR-0002: Opt-In Multi-Tenant Client Token Guarding and Three-Gate USD Budgeting\n\n## Status\nAccepted (2026-12-10) — extends [ADR-0001](ADR-0001-zero-dependency-containerized-cost-sentinel.md)\n\n## Context\nIn single-tenant mode, AI Sentinel intentionally accepts any dummy client API key (`sentinel-local`) or no key at all. On shared host networks or multi-app setups, this allows unattributed containers or local apps to consume upstream LLM credits without per-client limits or revocation controls.\n\n## Decision\n1. **100% Backward-Compatible Opt-In Toggle:** Gate multi-tenant enforcement behind `--multi-tenant` / `SENTINEL_MULTI_TENANT=true` (default `false`). When disabled, existing unauthenticated/dummy-key clients remain completely unaffected.\n2. **Native Standard-API Authentication (Zero New Client APIs):** Authenticate client tokens directly from standard `Authorization: Bearer <token>` (OpenAI/HF SDKs) and `api-key: <token>` (Azure SDKs) headers using constant-time SHA-256 hash comparison (`hmac.compare_digest`). Generate tokens with `sk-snt-` prefix via Python stdlib `secrets.token_urlsafe(24)` and persist only SHA-256 hashes + safe prefixes in `/data/sentinel_ledger.sqlite`.\n3. **Fail-Closed Auth Semantics:** When `--multi-tenant` is enabled without explicit `--mock`, missing, unknown, or revoked tokens fail closed with HTTP `401` (`invalid_api_key`) across all chat, embedding, and `X-Mock-Mode: true` requests—including if the upstream key file is missing or unreadable. `GET /budget` remains readable without auth for `./start.sh status`, returns a caller-scoped `token` summary when authenticated, and returns HTTP `401` when given an invalid or revoked token.\n4. **Simplified Shared-vs-Custom Rule + Three-Gate Budget Model:** Eliminate any redundant mode flag:\n   - Tokens with no custom cap (`daily_budget_usd` and `session_budget_usd` unset) draw from the shared `--daily-budget` / `--session-budget` pool.\n   - Tokens with a per-token cap configured are automatically exempt from the shared pool and enforced against their own cap(s).\n   - A global absolute ceiling (`--max-daily-budget`, defaulting fail-closed to `--daily-budget`, plus optional `--max-session-budget`) caps combined live spend across all tokens (`shared` + `custom`).\n   - Record immutable `budget_scope` (`\"shared\"` | `\"custom\"`) on every transaction row so later cap edits never retroactively corrupt shared-pool accounting.\n5. **Zero-HTTP-Surface Live Token Management:** Manage tokens strictly via `python3 -m ai_sentinel token <create|list|set|revoke>` and `./start.sh token ...` (using `podman/docker exec` on running containers or ephemeral `--rm` volume mounts when stopped). SQLite WAL mediates immediate live updates with zero container restarts and zero HTTP admin attack surface.\n\n## Consequences\n- **Positive:** Preserves ADR-0001's zero-dependency (`stdlib + cryptography`) invariant, requires zero SDK/API changes in client apps, supports live token provisioning/cap edits/revocation without restarts, and enforces fail-closed global spend safety.\n- **Negative:** Per-token RPM limits are intentionally excluded (global `SENTINEL_RATE_LIMIT_RPM` protects upstream quotas); operators managing custom-capped tokens above the default pool must explicitly raise `--max-daily-budget`.\n",
+      "size": 3301,
+      "links": [
+        "adr/ADR-0001-zero-dependency-containerized-cost-sentinel"
+      ],
+      "backlinks": [
+        "architecture/ai-sentinel",
+        "index"
+      ]
+    },
+    {
+      "id": "architecture/ai-sentinel",
+      "title": "Architecture: AI Sentinel Proxy",
+      "type": "Architecture Document",
+      "description": "System architecture, multi-tenant token guarding, three-gate budget enforcement, endpoints, and security invariants for the zero-dependency containerized AI Sentinel HTTP proxy.",
+      "tags": [
+        "architecture",
+        "ai-sentinel",
+        "proxy",
+        "embeddings",
+        "multi-tenant",
+        "security"
+      ],
+      "body": "\n# Architecture: AI Sentinel Proxy\n\n## Purpose\nThe AI Sentinel is a zero-dependency, containerized HTTP reverse proxy designed to eliminate upstream API key leakage and protect users from runaway development token costs across both chat completions and embeddings, with optional multi-tenant client token guarding ([ADR-0001](../adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md), [ADR-0002](../adr/ADR-0002-opt-in-multi-tenant-token-guarding.md), [Caveats](../caveats/auth-and-proxy-gotchas.md)).\n\n![OpenWiki Knowledge Graph](../knowledge-graph.svg)\n\n## System Components\n\n```mermaid\nflowchart TD\n    Client[\"Client Applications<br/>(Standard Authorization: Bearer / api-key)\"]\n    CLI[\"Operator CLI<br/>(./start.sh token via exec / volume run)\"]\n    Proxy[\"AI Sentinel Proxy (:8088)<br/>ThreadingHTTPServer + Optional Multi-Tenant Auth\"]\n    Crypto[\"Fernet Key Manager<br/>(urlsafe_b64encode, /keys/oai_key.enc :ro)\"]\n    Budget[\"Three-Gate Budget Guard & RPM Limiter<br/>(Per-Token Cap | Shared Pool | Global Hard Ceiling)\"]\n    Ledger[(\"SQLite WAL Ledger<br/>/data/sentinel_ledger.sqlite<br/>(transactions + hashed tokens)\")]\n    Upstream[\"Upstream Providers<br/>(Azure OpenAI, OpenAI, HuggingFace)\"]\n\n    Client -->|\"/v1/chat/completions, /v1/embeddings, /budget\"| Proxy\n    CLI -->|\"Live SQLite WAL CRUD (zero restart)\"| Ledger\n    Proxy --> Crypto\n    Proxy --> Budget\n    Budget <--> Ledger\n    Proxy -->|\"Pass-Through SSE / JSON\"| Upstream\n```\n\n## Runtime Entrypoints & State\n- **Proxy Server (`src/ai_sentinel/__main__.py`, `src/ai_sentinel/server.py`):** Binds `:8088`, decrypts upstream key in RAM, and serves discovery (`/`, `/openapi.json`, `/docs`), observability (`/health`, `/budget`, `/metrics`, `/v1/models`), and OpenAI/Azure/HuggingFace chat + embedding proxy routes.\n- **Token Management CLI (`python3 -m ai_sentinel token` & `./start.sh token`):** Supports `create`, `list`, `set`, and `revoke` directly against `/data/sentinel_ledger.sqlite` via `podman/docker exec` on running containers or ephemeral `--rm` volume mounts when stopped.\n- **SQLite WAL Schema (`src/ai_sentinel/ledger.py`):**\n  - `tokens`: `id`, unique `label`, unique SHA-256 `token_hash`, safe 13-char `token_prefix`, nullable `daily_budget_usd` & `session_budget_usd`, `enabled`, `created_at`, `updated_at`.\n  - `transactions`: includes additive `token_id` and immutable `budget_scope` (`\"shared\"` | `\"custom\"`) columns migrated idempotently on pre-existing databases.\n\n## Security & Operational Invariants\n1. **Upstream Key Isolation:** Decrypted upstream keys are held in RAM only (with zero hardcoded symmetric keys or personal endpoints in source; `SENTINEL_FERNET_KEY` supplies the Fernet key at runtime, supporting both 44-byte URL-safe base64 keys and legacy 32-byte raw keys via `base64.urlsafe_b64encode`) and injected solely into outbound provider headers. Default upstream provider is `openai` (`https://api.openai.com`), while `azure` requires an explicit `UPSTREAM_ENDPOINT`.\n2. **Opt-In Multi-Tenant Auth (`--multi-tenant` / `SENTINEL_MULTI_TENANT=true`, default `false`):**\n   - Disabled by default for 100% backward compatibility.\n   - When enabled (without explicit `--mock`), all chat/embedding routes (including `X-Mock-Mode: true` and missing-key fallback states) require an active `sk-snt-...` token via `Authorization: Bearer` or `api-key` and fail closed with HTTP `401` (`invalid_api_key`).\n   - `GET /budget` returns aggregate totals unauthenticated, adds a caller-scoped `token` breakdown when authenticated, and returns HTTP `401` if an explicit invalid/revoked token is supplied.\n3. **Fail-Closed Three-Gate Spend Protection:** Executed over a single SQLite snapshot under `CostLedger.lock`:\n   - **Global Hard Ceiling:** `--max-daily-budget` (defaults fail-closed to `--daily-budget`) and optional `--max-session-budget` cap combined live spend across all tokens (`shared` + `custom`).\n   - **Custom-Capped vs. Shared Pool:** Tokens with any per-token cap configured are automatically exempt from the shared pool and governed by their own cap(s) + global ceiling; tokens without custom caps share the `--daily-budget` / `--session-budget` pool.\n   - **Pricing:** Built-in 2026 OpenAI/Azure Global Standard rates (GPT-6.1 / GPT-5.4 / GPT-5 / GPT-4.1 / GPT-4o + embeddings), longest boundary prefix matching, `cached_tokens` discounts, conservative `$2.50/$15.00` unknown-model fallback, and optional `SENTINEL_MODEL_PRICING_JSON` overrides.\n4. **Zero-Cost Deterministic Mock Mode:** `X-Mock-Mode: true` (or explicit `--mock`) returns deterministic mock completions or SHA-256 unit-normalized mock embeddings at `$0.00` spend without consuming the live RPM sliding window.\n5. **Single-Source Self-Documenting Discovery & Offline Docs:** `src/ai_sentinel/openapi.py` powers `GET /`, `GET /openapi.json` (OpenAPI 3.1.0 with `BearerAuth`/`ApiKeyAuth` security schemes, `401` responses, and typed `BudgetResponse`/`TokenBudgetSummary`), and offline zero-CDN `GET /docs` (with optional client-token header input and `multi_tenant` status display).\n\n## Verification Evidence\n- Unit, integration, CLI, and live rootless Podman E2E suites (`PYTHONPATH=src python3 -m unittest discover -s tests -v`): `tests/test_ledger.py`, `tests/test_server.py`, `tests/test_server_ledger_integration.py`, `tests/test_token_cli.py`, `tests/test_start_script.py`, `tests/test_container.py` (63 tests passing, including live multi-tenant `401` -> live `exec` token create -> `200` -> scoped `/budget` -> live cap `429` -> live revoke `401` without restart).\n",
+      "size": 5563,
+      "links": [
+        "adr/ADR-0001-zero-dependency-containerized-cost-sentinel",
+        "adr/ADR-0002-opt-in-multi-tenant-token-guarding",
+        "caveats/auth-and-proxy-gotchas"
+      ],
+      "backlinks": [
+        "index"
+      ]
+    },
+    {
+      "id": "caveats/auth-and-proxy-gotchas",
+      "title": "Caveats: Auth, Credential Isolation, and Proxy Edge Cases",
+      "type": "Implementation Caveat",
+      "description": "Dated production gotchas for fail-closed multi-tenant authentication, Fernet key handling, header precedence, budget scope immutability, and SSE streaming.",
+      "tags": [
+        "caveats",
+        "security",
+        "multi-tenant",
+        "fernet",
+        "streaming"
+      ],
+      "body": "\n# Caveats: Auth, Credential Isolation, and Proxy Edge Cases\n\n## 1. Missing Key Fallback Must Never Disable Multi-Tenant Auth (`2026-12-10`)\n- **Trap:** When neither `UPSTREAM_API_KEY` nor a decryptable `/keys/oai_key.enc` is present, `__main__.py` falls back to `default_mock=True`. If request authentication checked `if default_mock:` indiscriminately, a misconfigured key mount would silently turn off HTTP `401` enforcement under `--multi-tenant`.\n- **Invariant:** `SentinelServer` tracks `allow_unauth_mock` separately from `default_mock`. Only an **explicit** `--mock` / `SENTINEL_DEFAULT_MOCK=true` relaxes multi-tenant auth; missing-key fallbacks remain strictly fail-closed (`HTTP 401`).\n\n## 2. Header Precedence: `Authorization: Bearer` Before `api-key` (`2026-12-10`)\n- **Trap:** SDKs targeting Azure endpoints sometimes send both `Authorization` and `api-key` headers.\n- **Invariant:** `extract_client_token()` checks `Authorization: Bearer <token>` first and falls back to `api-key: <token>`. Invalid or revoked tokens sent on `GET /budget` intentionally return `HTTP 401` rather than silently downgrading to the unauthenticated aggregate view.\n\n## 3. Never Commit Fernet Keys or Cloud Endpoints (`2026-12-12`)\n- **Trap:** Hardcoding a default symmetric Fernet key or personal Azure endpoint breaks key isolation and turns `.enc` files into obfuscation rather than encryption.\n- **Invariant:** `FernetKeyManager` has zero built-in default key and reads strictly from `SENTINEL_FERNET_KEY` (supporting both standard 44-byte `Fernet.generate_key()` keys and legacy raw 32-byte keys normalized via `base64.urlsafe_b64encode` for cross-version `cryptography` compatibility). `start.sh` passes `-e SENTINEL_FERNET_KEY` and `-e UPSTREAM_API_KEY` by variable name only so secret values never appear in process `argv` or `--dry-run` output.\n\n## 4. Historical `budget_scope` Must Stay Immutable (`2026-12-10`)\n- **Trap:** Moving a high-spend custom-capped token back to `\"shared\"` must not retroactively reclassify its earlier transactions into the shared pool, or shared-pool callers would instantly hit `HTTP 429`.\n- **Invariant:** Every `transactions` row snapshots `budget_scope` (`\"shared\"` or `\"custom\"`) at write time; live budget checks sum by recorded row scope rather than joining current token caps.\n\n## 5. `X-Mock-Mode: true` Must Not Consume Live RPM Quota (`2026-11-07`)\n- **Trap:** Running test suites against a shared proxy instance can exhaust the live leaky-bucket RPM ceiling if mock calls share the same sliding window.\n- **Invariant:** Mock completions and deterministic SHA-256 mock embeddings bypass both upstream dispatch and live RPM window consumption while still logging `$0.00` mock transactions for observability.\n",
+      "size": 2747,
+      "links": [],
+      "backlinks": [
+        "architecture/ai-sentinel",
+        "index"
+      ]
+    },
+    {
+      "id": "index",
+      "title": "Home",
+      "type": "Section",
+      "description": "",
+      "tags": [],
+      "body": "\n# OpenWiki - AI Sentinel Encyclopedia & Institutional Memory\n\nThis directory is the Single Source of Truth (SSOT) for `ai-sentinel`'s architecture, architectural decisions (ADRs), and dated production caveats.\n\n![AI Sentinel OpenWiki Knowledge Graph](knowledge-graph.svg)\n\n## Map of Knowledge\n\n### Architecture\n- **[AI Sentinel Proxy Architecture](architecture/ai-sentinel.md):** System topology, SQLite WAL schema, three-gate budget engine, runtime entrypoints, and verification evidence.\n\n### Architectural Decision Records (ADRs)\n- **[ADR-0001: Zero-Dependency Containerized Cost Sentinel](adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md):** Why stdlib HTTP + SQLite + RAM-only Fernet beats heavy third-party proxy stacks.\n- **[ADR-0002: Opt-In Multi-Tenant Client Token Guarding](adr/ADR-0002-opt-in-multi-tenant-token-guarding.md):** Native `Bearer`/`api-key` auth, shared-vs-custom caps bounded by a global ceiling, and zero-HTTP-surface token CLI.\n\n### Implementation Caveats\n- **[Auth, Credential Isolation & Proxy Gotchas](caveats/auth-and-proxy-gotchas.md):** Fail-closed missing-key auth, header precedence, env-only Fernet handling, immutable historical `budget_scope`, and zero-RPM-cost mocking.\n\n### Governance\n- **[OpenWiki Charter (`INSTRUCTIONS.md`)](INSTRUCTIONS.md):** Taxonomy and sync rules across the Six-Pillar workflow.\n",
+      "size": 1357,
+      "links": [
+        "architecture/ai-sentinel",
+        "adr/ADR-0001-zero-dependency-containerized-cost-sentinel",
+        "adr/ADR-0002-opt-in-multi-tenant-token-guarding",
+        "caveats/auth-and-proxy-gotchas"
+      ],
+      "backlinks": []
+    }
+  ],
+  "edges": [
+    {
+      "source": "adr/ADR-0002-opt-in-multi-tenant-token-guarding",
+      "target": "adr/ADR-0001-zero-dependency-containerized-cost-sentinel"
+    },
+    {
+      "source": "architecture/ai-sentinel",
+      "target": "adr/ADR-0001-zero-dependency-containerized-cost-sentinel"
+    },
+    {
+      "source": "architecture/ai-sentinel",
+      "target": "adr/ADR-0002-opt-in-multi-tenant-token-guarding"
+    },
+    {
+      "source": "architecture/ai-sentinel",
+      "target": "caveats/auth-and-proxy-gotchas"
+    },
+    {
+      "source": "index",
+      "target": "architecture/ai-sentinel"
+    },
+    {
+      "source": "index",
+      "target": "adr/ADR-0001-zero-dependency-containerized-cost-sentinel"
+    },
+    {
+      "source": "index",
+      "target": "adr/ADR-0002-opt-in-multi-tenant-token-guarding"
+    },
+    {
+      "source": "index",
+      "target": "caveats/auth-and-proxy-gotchas"
+    }
+  ]
+}
