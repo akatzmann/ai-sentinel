@@ -3,242 +3,446 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI Sentinel - Lightweight Token & Key Proxy</title>
+  <title>AI Sentinel - Zero-Dependency Cost Sentinel &amp; Credential Proxy</title>
   <style>
     :root {
-      --bg: #090d16;
-      --card-bg: #121927;
-      --border: #1f2b3e;
-      --accent: #38bdf8;
-      --accent-glow: rgba(56, 189, 248, 0.15);
-      --text: #f1f5f9;
-      --text-muted: #94a3b8;
-      --success: #34d399;
-      --warning: #fbbf24;
-      --code-bg: #0d131f;
+      --bg: #f8fafc;
+      --paper: #ffffff;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --ink: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --code-bg: #0f172a;
+      --code-ink: #e2e8f0;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background-color: var(--bg);
-      color: var(--text);
+      background: var(--bg);
+      color: var(--ink);
       line-height: 1.6;
-      padding: 2rem 1rem;
+      padding: 2rem 1rem 3rem;
     }
-    .container {
-      max-width: 960px;
-      margin: 0 auto;
-    }
+    .container { max-width: 980px; margin: 0 auto; }
     header {
-      text-align: center;
-      margin-bottom: 3rem;
-      padding-bottom: 2rem;
-      border-bottom: 1px solid var(--border);
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 2.25rem 2rem;
+      margin-bottom: 1.75rem;
     }
     .badge {
       display: inline-block;
-      padding: 0.25rem 0.75rem;
-      background: var(--accent-glow);
+      padding: 0.2rem 0.7rem;
+      background: var(--accent-soft);
       color: var(--accent);
-      border: 1px solid var(--accent);
-      border-radius: 9999px;
-      font-size: 0.85rem;
-      font-weight: 600;
-      margin-bottom: 1rem;
+      border: 1px solid #93c5fd;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-bottom: 0.85rem;
     }
-    h1 {
-      font-size: 2.5rem;
-      font-weight: 800;
-      letter-spacing: -0.025em;
-      margin-bottom: 0.75rem;
-      background: linear-gradient(135deg, #fff 0%, #94a3b8 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-    p.lead {
-      font-size: 1.15rem;
-      color: var(--text-muted);
-      max-width: 700px;
-      margin: 0 auto;
-    }
+    h1 { font-size: 2.15rem; font-weight: 800; letter-spacing: -0.025em; margin-bottom: 0.5rem; }
+    p.lead { font-size: 1.05rem; color: var(--muted); max-width: 760px; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 1.5rem;
-      margin-bottom: 3rem;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1rem;
+      margin-bottom: 2rem;
     }
     .card {
-      background: var(--card-bg);
+      background: var(--paper);
       border: 1px solid var(--border);
       border-radius: 12px;
+      padding: 1.25rem;
+    }
+    .card h3 { font-size: 1rem; margin-bottom: 0.35rem; }
+    .card p { font-size: 0.9rem; color: var(--muted); }
+    section {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 16px;
       padding: 1.5rem;
-      transition: transform 0.2s ease, border-color 0.2s ease;
+      margin-bottom: 1.5rem;
     }
-    .card:hover {
-      transform: translateY(-2px);
-      border-color: var(--accent);
+    h2 { font-size: 1.25rem; font-weight: 700; margin-bottom: 0.75rem; }
+    .hint { font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem; }
+    .graph-wrap { width: 100%; overflow-x: auto; }
+    .graph-wrap svg { width: 100%; height: auto; display: block; }
+    .graph-wrap svg g[data-node-id] { cursor: pointer; transition: opacity 0.15s ease; }
+    .graph-wrap svg g[data-node-id]:hover rect { stroke-width: 2.3; }
+    .graph-wrap svg g[data-node-id].active rect { stroke: #1d4ed8; stroke-width: 2.6; filter: drop-shadow(0 2px 6px rgba(37, 99, 235, 0.22)); }
+    .inspector {
+      margin-top: 1rem;
+      padding: 1rem 1.15rem;
+      background: var(--accent-soft);
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      font-size: 0.92rem;
     }
-    .card-icon {
-      font-size: 1.75rem;
-      margin-bottom: 0.75rem;
-    }
-    .card h3 {
-      font-size: 1.2rem;
-      margin-bottom: 0.5rem;
-      color: #fff;
-    }
-    .card p {
-      font-size: 0.95rem;
-      color: var(--text-muted);
-    }
-    .section-title {
-      font-size: 1.5rem;
-      font-weight: 700;
-      margin-bottom: 1rem;
-      color: #fff;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
+    .inspector.caveat { background: var(--amber-soft); border-color: #fcd34d; }
+    .inspector-title { font-weight: 700; margin-bottom: 0.25rem; }
+    .inspector-path {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 0.4rem;
     }
     pre {
       background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 1rem;
+      color: var(--code-ink);
+      border-radius: 10px;
+      padding: 1rem 1.15rem;
       overflow-x: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.9rem;
-      color: #e2e8f0;
-      margin-bottom: 2rem;
+      font-size: 0.86rem;
+      margin-bottom: 1rem;
     }
-    code {
-      font-family: inherit;
-    }
-    .table-container {
-      overflow-x: auto;
-      margin-bottom: 3rem;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      text-align: left;
-      font-size: 0.95rem;
-    }
-    th, td {
-      padding: 0.75rem 1rem;
-      border-bottom: 1px solid var(--border);
-    }
-    th {
-      background: var(--card-bg);
-      color: var(--text-muted);
-      font-weight: 600;
-    }
-    footer {
-      text-align: center;
-      padding-top: 2rem;
-      border-top: 1px solid var(--border);
-      font-size: 0.9rem;
-      color: var(--text-muted);
-    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+    th, td { padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; background: var(--bg); }
+    footer { text-align: center; font-size: 0.86rem; color: var(--muted); margin-top: 2rem; }
+    footer a { color: var(--accent); text-decoration: none; }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <div class="badge">Rootless Podman Service</div>
+      <div class="badge">Rootless Podman / Docker · Built with Six Pillars</div>
       <h1>AI Sentinel Proxy</h1>
-      <p class="lead">In-memory Fernet credential decryption, fail-closed spend ceilings, and zero-cost mock testing in an ultra-lightweight, zero-dependency container.</p>
+      <p class="lead">Zero-dependency HTTP proxy isolating upstream LLM credentials in container RAM, enforcing fail-closed USD budgets and optional multi-tenant tokens, and providing zero-cost mock replay.</p>
     </header>
 
     <div class="grid">
       <div class="card">
-        <div class="card-icon">🔒</div>
         <h3>Zero Key Leakage</h3>
-        <p>Mount <code>oai_key.enc</code> read-only. Keys are decrypted strictly in RAM and never exposed to client applications or environment variables.</p>
+        <p>Clients talk to <code>localhost:8088/v1</code> with a dummy or sentinel token. Upstream keys live strictly in container RAM via <code>UPSTREAM_API_KEY</code> or env-keyed Fernet decryption.</p>
       </div>
       <div class="card">
-        <div class="card-icon">💰</div>
-        <h3>Fail-Closed Budgeting</h3>
-        <p>Enforce strict session ($0.10) and daily ($1.00) spend ceilings. Exceeded thresholds automatically fail closed with HTTP 429.</p>
+        <h3>Three-Gate USD Guard</h3>
+        <p>Fail-closed per-token caps, shared pool ceilings, and a global hard cap backed by SQLite WAL. Threshold breaches return HTTP 429 before any upstream call.</p>
       </div>
       <div class="card">
-        <div class="card-icon">⚡</div>
-        <h3>Live SSE Streaming</h3>
-        <p>Full support for Server-Sent Events streaming with real-time token tallying and zero buffering latency.</p>
+        <h3>SSE &amp; Embeddings</h3>
+        <p>Real-time Server-Sent Events streaming plus OpenAI, Azure, and Hugging Face embeddings with automatic prompt-cache discount accounting.</p>
       </div>
       <div class="card">
-        <div class="card-icon">🧪</div>
-        <h3>Zero-Cost Mocking</h3>
-        <p>Pass <code>X-Mock-Mode: true</code> to simulate realistic completions instantly with $0.00 spend and 0ms network latency.</p>
+        <h3>Zero-Cost Mock Mode</h3>
+        <p>Run <code>--mock</code> or pass <code>X-Mock-Mode: true</code> for instant deterministic completions and unit-normalized embeddings at $0.00 spend.</p>
       </div>
     </div>
 
-    <h2 class="section-title">🚀 Quick Start with Podman</h2>
-    <pre><code># 1. Run container with volume mount
-podman run -d \
-  --name ai-sentinel \
-  -p 8088:8088 \
-  -v ./oai_key.enc:/keys/oai_key.enc:ro \
-  -v sentinel_data:/data \
-  -e SENTINEL_SESSION_BUDGET_USD=0.25 \
-  ai-sentinel:latest
+    <section>
+      <h2>Interactive OpenWiki Knowledge Graph</h2>
+      <p class="hint">Click any node in the graph below to inspect how OpenSpec specifications, OpenWiki institutional memory, and runtime code connect across development cycles.</p>
+      <div class="graph-wrap" id="kg-root">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="kg-title kg-desc">
+  <title id="kg-title">AI Sentinel OpenWiki Knowledge Graph</title>
+  <desc id="kg-desc">Relationship map linking OpenSpec specifications and archived changes to OpenWiki architecture, ADRs, caveats, and Python runtime modules.</desc>
+  <defs>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#d97706"/>
+    </marker>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12.5px; fill: #475569; }
+      .zone-label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; fill: #475569; }
+      .node-title { font-size: 12.5px; font-weight: 700; fill: #0f172a; }
+      .node-sub { font-size: 10.5px; fill: #475569; }
+      .node-code { font-size: 9.2px; fill: #334155; }
+      .badge-txt { font-size: 9.5px; font-weight: 700; }
+      .edge { fill: none; stroke-width: 1.75; stroke-linecap: round; }
+      .legend-txt { font-size: 10.5px; fill: #475569; }
+    </style>
+  </defs>
 
-# 2. Check health status
-curl http://localhost:8088/health</code></pre>
+  <!-- Crisp Light-First Paper Canvas (60% neutral) -->
+  <rect x="0.5" y="0.5" width="959" height="559" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
 
-    <h2 class="section-title">🐍 Python Client Integration</h2>
-    <pre><code>from openai import OpenAI
+  <!-- Header -->
+  <text x="32" y="38" class="font title">AI Sentinel · OpenWiki Knowledge Graph</text>
+  <text x="32" y="58" class="font subtitle">How specs, archived changes, architectural decisions, caveats, and runtime code stay coupled across sessions</text>
 
-# Connect to AI Sentinel Proxy on port 8088
-client = OpenAI(
-    base_url="http://localhost:8088/v1",
-    api_key="sentinel-local"
-)
+  <!-- Legend top right -->
+  <g transform="translate(628, 28)">
+    <rect x="0" y="0" width="10" height="10" rx="2" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="16" y="9" class="font legend-txt">Specs &amp; Code</text>
+    <rect x="102" y="0" width="10" height="10" rx="2" fill="#eff6ff" stroke="#2563eb" stroke-width="1.2"/>
+    <text x="118" y="9" class="font legend-txt">OpenWiki SSOT</text>
+    <rect x="218" y="0" width="10" height="10" rx="2" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/>
+    <text x="234" y="9" class="font legend-txt">Caveat Floor</text>
+  </g>
 
-response = client.chat.completions.create(
-    model="gpt-4o-mini",
-    messages=[{"role": "user", "content": "Hello from AI Sentinel!"}]
-)
-print(response.choices[0].message.content)</code></pre>
+  <!-- 3 Gestalt Super-Chunks (30% structural grouping) -->
+  <!-- Column 1: OpenSpec Control Plane -->
+  <rect x="24" y="78" width="276" height="444" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="40" y="102" class="font zone-label">1 · OPENSPEC CONTROL PLANE</text>
 
-    <h2 class="section-title">📡 Observability Endpoints</h2>
-    <div class="table-container">
+  <!-- Column 2: OpenWiki Institutional Memory (Focal Hue) -->
+  <rect x="332" y="78" width="300" height="444" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.4"/>
+  <text x="348" y="102" class="font zone-label" fill="#1d4ed8">2 · OPENWIKI INSTITUTIONAL MEMORY</text>
+
+  <!-- Column 3: Runtime Modules & Tests -->
+  <rect x="664" y="78" width="272" height="444" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="680" y="102" class="font zone-label">3 · RUNTIME CODE &amp; HARNESS</text>
+
+  <!-- Connecting Edges (drawn behind nodes) -->
+  <!-- Spec -> Arch, ADR-1, ADR-2 -->
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 284 156 C 310 156, 322 156, 346 156"/>
+  <path class="edge" stroke="#64748b" marker-end="url(#arrow-slate)" d="M 284 176 C 314 176, 318 250, 346 250"/>
+  <path class="edge" stroke="#64748b" marker-end="url(#arrow-slate)" d="M 284 186 C 312 186, 316 344, 346 344"/>
+
+  <!-- Archived changes -> OpenWiki nodes -->
+  <path class="edge" stroke="#64748b" stroke-dasharray="4 3" marker-end="url(#arrow-slate)" d="M 284 268 C 312 268, 320 264, 346 264"/>
+  <path class="edge" stroke="#64748b" stroke-dasharray="4 3" marker-end="url(#arrow-slate)" d="M 284 360 C 312 360, 320 356, 346 356"/>
+  <path class="edge" stroke="#d97706" stroke-dasharray="4 3" marker-end="url(#arrow-amber)" d="M 284 456 C 312 456, 320 456, 346 456"/>
+
+  <!-- OpenWiki -> Runtime Code -->
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 146 C 642 146, 650 146, 678 146"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 168 C 644 168, 648 228, 678 228"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 254 C 644 254, 650 160, 678 160"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 344 C 644 344, 650 310, 678 310"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 360 C 642 360, 650 390, 678 390"/>
+  <path class="edge" stroke="#d97706" marker-end="url(#arrow-amber)" d="M 616 446 C 648 446, 648 242, 678 242"/>
+  <path class="edge" stroke="#d97706" marker-end="url(#arrow-amber)" d="M 616 468 C 648 468, 652 468, 678 468"/>
+
+  <!-- ==================== COLUMN 1 NODES ==================== -->
+  <g data-node-id="spec-main">
+    <rect x="40" y="120" width="244" height="78" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3"/>
+    <text x="54" y="143" class="font node-title">Living Service Spec</text>
+    <text x="54" y="160" class="mono node-code">openspec/specs/ai-sentinel-service/</text>
+    <text x="54" y="180" class="font node-sub">Auth · Budgets · Streaming · CLI · OpenAPI</text>
+  </g>
+
+  <g data-node-id="archive-core">
+    <rect x="40" y="218" width="244" height="84" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="54" y="240" class="font node-title">Archive · Core Proxy (Nov-Dec)</text>
+    <text x="54" y="258" class="mono node-code">bootstrap-ai-sentinel</text>
+    <text x="54" y="274" class="mono node-code">add-embeddings · openapi · start-sh</text>
+    <text x="54" y="291" class="font node-sub">4 completed OpenSpec cycles</text>
+  </g>
+
+  <g data-node-id="archive-mt">
+    <rect x="40" y="318" width="244" height="78" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="54" y="340" class="font node-title">Archive · Multi-Tenant Guarding</text>
+    <text x="54" y="358" class="mono node-code">2026-12-10-add-multi-tenant-...</text>
+    <text x="54" y="378" class="font node-sub">3-gate USD caps · SHA-256 tokens · CLI</text>
+  </g>
+
+  <g data-node-id="archive-hardening">
+    <rect x="40" y="412" width="244" height="84" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="54" y="434" class="font node-title">Archive · Public Hardening</text>
+    <text x="54" y="452" class="mono node-code">2026-12-12-harden-public-config</text>
+    <text x="54" y="472" class="font node-sub">Zero hardcoded keys · OpenAI defaults</text>
+    <text x="54" y="486" class="font node-sub">OpenWiki caveats &amp; knowledge graph</text>
+  </g>
+
+  <!-- ==================== COLUMN 2 NODES (OpenWiki SSOT) ==================== -->
+  <g data-node-id="wiki-arch">
+    <rect x="348" y="120" width="268" height="78" rx="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+    <text x="362" y="143" class="font node-title" fill="#1e3a8a">Architecture Overview</text>
+    <text x="362" y="160" class="mono node-code">openwiki/architecture/ai-sentinel.md</text>
+    <text x="362" y="180" class="font node-sub">Runtime topology · WAL schema · invariants</text>
+  </g>
+
+  <g data-node-id="wiki-adr1">
+    <rect x="348" y="216" width="268" height="78" rx="9" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3"/>
+    <text x="362" y="239" class="font node-title">ADR-0001 · Zero-Dep Container</text>
+    <text x="362" y="256" class="mono node-code">openwiki/adr/ADR-0001-*.md</text>
+    <text x="362" y="276" class="font node-sub">Stdlib HTTP + SQLite + RAM-only Fernet</text>
+  </g>
+
+  <g data-node-id="wiki-adr2">
+    <rect x="348" y="312" width="268" height="78" rx="9" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3"/>
+    <text x="362" y="335" class="font node-title">ADR-0002 · Multi-Tenant Guard</text>
+    <text x="362" y="352" class="mono node-code">openwiki/adr/ADR-0002-*.md</text>
+    <text x="362" y="372" class="font node-sub">Native Bearer/api-key · 3-gate USD caps</text>
+  </g>
+
+  <g data-node-id="wiki-caveats">
+    <rect x="348" y="408" width="268" height="90" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+    <text x="362" y="431" class="font node-title" fill="#92400e">Caveats · Fail-Closed Gotchas</text>
+    <text x="362" y="448" class="mono node-code">openwiki/caveats/auth-and-proxy-gotchas.md</text>
+    <text x="362" y="468" class="font node-sub">Missing-key 401 trap · Header precedence</text>
+    <text x="362" y="484" class="font node-sub">Env-only Fernet · Immutable budget_scope</text>
+  </g>
+
+  <!-- ==================== COLUMN 3 NODES (Runtime Code) ==================== -->
+  <g data-node-id="mod-crypto">
+    <rect x="680" y="120" width="240" height="62" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="142" class="font node-title">crypto.py · Key Isolation</text>
+    <text x="694" y="162" class="font node-sub">SENTINEL_FERNET_KEY · Upstream config</text>
+  </g>
+
+  <g data-node-id="mod-server">
+    <rect x="680" y="198" width="240" height="64" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="220" class="font node-title">server.py · HTTP &amp; SSE Proxy</text>
+    <text x="694" y="240" class="font node-sub">Auth · Streaming · Mock replay</text>
+  </g>
+
+  <g data-node-id="mod-ledger">
+    <rect x="680" y="278" width="240" height="64" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="300" class="font node-title">ledger.py · SQLite WAL Guard</text>
+    <text x="694" y="320" class="font node-sub">3-gate USD caps · SHA-256 tokens · RPM</text>
+  </g>
+
+  <g data-node-id="mod-cli">
+    <rect x="680" y="358" width="240" height="64" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="380" class="font node-title">CLI, OpenAPI &amp; start.sh</text>
+    <text x="694" y="400" class="font node-sub">Token CLI · /docs UI · Podman/Docker</text>
+  </g>
+
+  <g data-node-id="mod-tests">
+    <rect x="680" y="438" width="240" height="60" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+    <text x="694" y="460" class="font node-title" fill="#92400e">tests/ · 60+ Unit &amp; Podman E2E</text>
+    <text x="694" y="480" class="font node-sub">Auth · Crypto · Ledger · Container CLI</text>
+  </g>
+
+  <!-- Subtle Footer Caption -->
+  <text x="32" y="544" class="font legend-txt">Built with Six Pillars · Control Plane (OpenSpec + Beads + OpenWiki) coupled to Worktree TDD execution</text>
+</svg>
+
+      </div>
+      <div class="inspector" id="node-inspector">
+        <div class="inspector-title">Architecture Overview</div>
+        <div class="inspector-path">openwiki/architecture/ai-sentinel.md</div>
+        <div class="inspector-desc">Single Source of Truth for runtime topology, SQLite WAL tables (<code>tokens</code> + <code>transactions</code>), three-gate budget math, and verification evidence across 60+ tests.</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>10-Second Quick Start (Zero API Key)</h2>
+      <pre><code># 1. Build and start in zero-cost mock mode on 127.0.0.1:8088
+./start.sh start --build --mock
+
+# 2. Check health and send a mock completion
+curl http://localhost:8088/health
+curl -X POST http://localhost:8088/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hello from AI Sentinel"}]}'
+
+# 3. Switch to live OpenAI upstream (key forwarded via env name, never argv)
+export UPSTREAM_API_KEY="sk-your-openai-key"
+./start.sh replace --session-budget 0.50 --daily-budget 2.00</code></pre>
+    </section>
+
+    <section>
+      <h2>Endpoints</h2>
       <table>
         <thead>
-          <tr>
-            <th>Endpoint</th>
-            <th>Method</th>
-            <th>Description</th>
-          </tr>
+          <tr><th>Endpoint</th><th>Method</th><th>Purpose</th></tr>
         </thead>
         <tbody>
-          <tr>
-            <td><code>/health</code></td>
-            <td>GET</td>
-            <td>Health probe with provider, default model, and key status</td>
-          </tr>
-          <tr>
-            <td><code>/budget</code></td>
-            <td>GET</td>
-            <td>Live session spend, daily spend, and remaining allowances</td>
-          </tr>
-          <tr>
-            <td><code>/metrics</code></td>
-            <td>GET</td>
-            <td>Request counts, prompt tokens, completion tokens by model</td>
-          </tr>
-          <tr>
-            <td><code>/v1/chat/completions</code></td>
-            <td>POST</td>
-            <td>OpenAI-compatible chat completions proxy (stream + non-stream)</td>
-          </tr>
+          <tr><td><code>/</code>, <code>/openapi.json</code>, <code>/docs</code></td><td>GET</td><td>Compact JSON index, OpenAPI 3.1.0 schema, and offline zero-CDN API UI</td></tr>
+          <tr><td><code>/health</code>, <code>/budget</code>, <code>/metrics</code></td><td>GET</td><td>Provider health, session/daily/global USD caps, and model/token usage breakdown</td></tr>
+          <tr><td><code>/v1/chat/completions</code></td><td>POST</td><td>OpenAI/Azure/HF streaming and non-streaming chat proxy</td></tr>
+          <tr><td><code>/v1/embeddings</code></td><td>POST</td><td>Single and batch embeddings proxy with deterministic mock vectors</td></tr>
         </tbody>
       </table>
-    </div>
+    </section>
 
     <footer>
-      <p>AI Sentinel &bull; Open-Source Zero-Dependency Proxy &bull; AI Sentinel</p>
+      <p>AI Sentinel · MIT License · Reference repository built with <a href="https://github.com/akatzmann/six-pillars">Six Pillars</a></p>
     </footer>
   </div>
+
+  <script>
+    const NODE_INFO = {
+      "spec-main": {
+        title: "Living Service Spec",
+        path: "openspec/specs/ai-sentinel-service/spec.md",
+        desc: "Authoritative behavioral contract covering credential isolation, OpenAI/Azure/HF proxying, fail-closed budgeting, multi-tenant auth, token CLI, and offline OpenAPI docs."
+      },
+      "archive-core": {
+        title: "Archive · Core Proxy (4 Cycles)",
+        path: "openspec/changes/archive/2026-11-07..2026-12-03-*",
+        desc: "Initial proxy bootstrap, embeddings proxy, self-documenting OpenAPI/docs UI, and dual Podman/Docker start.sh lifecycle CLI."
+      },
+      "archive-mt": {
+        title: "Archive · Multi-Tenant Guarding",
+        path: "openspec/changes/archive/2026-12-10-add-multi-tenant-token-guarding/",
+        desc: "Added opt-in --multi-tenant SHA-256 client tokens over native Bearer/api-key headers, three-gate budget math, and live zero-restart SQLite token CLI."
+      },
+      "archive-hardening": {
+        title: "Archive · Public Hardening",
+        path: "openspec/changes/archive/2026-12-12-harden-public-config-and-openwiki-graph/",
+        desc: "Eliminated hardcoded secrets/endpoints in favor of SENTINEL_FERNET_KEY and portable OpenAI defaults, and added OpenWiki caveats plus this Knowledge Graph."
+      },
+      "wiki-arch": {
+        title: "Architecture Overview",
+        path: "openwiki/architecture/ai-sentinel.md",
+        desc: "Single Source of Truth for runtime topology, SQLite WAL schema, three-gate budget engine, and full verification evidence."
+      },
+      "wiki-adr1": {
+        title: "ADR-0001 · Zero-Dependency Container",
+        path: "openwiki/adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md",
+        desc: "Explains why Python stdlib HTTP + SQLite + RAM-only Fernet decryption was chosen over heavyweight third-party proxy frameworks."
+      },
+      "wiki-adr2": {
+        title: "ADR-0002 · Multi-Tenant Guard",
+        path: "openwiki/adr/ADR-0002-opt-in-multi-tenant-token-guarding.md",
+        desc: "Documents opt-in backward compatibility, constant-time SHA-256 token verification, three-gate USD ceilings, and zero-HTTP-surface token administration."
+      },
+      "wiki-caveats": {
+        title: "Caveats · Fail-Closed Gotchas",
+        path: "openwiki/caveats/auth-and-proxy-gotchas.md",
+        desc: "Dated institutional memory: missing-key fallback must preserve 401 auth under --multi-tenant, Bearer precedes api-key, secrets never enter argv, and budget_scope stays immutable.",
+        caveat: true
+      },
+      "mod-crypto": {
+        title: "crypto.py · Key Isolation",
+        path: "src/ai_sentinel/crypto.py",
+        desc: "Normalizes 44-byte or 32-byte SENTINEL_FERNET_KEY values, decrypts read-only .enc files in memory, and resolves portable OpenAI/Azure/HF upstream config."
+      },
+      "mod-server": {
+        title: "server.py · HTTP & SSE Proxy",
+        path: "src/ai_sentinel/server.py",
+        desc: "ThreadingHTTPServer implementing chat/embeddings proxying, live SSE chunk forwarding, multi-tenant header auth, and deterministic mock replay."
+      },
+      "mod-ledger": {
+        title: "ledger.py · SQLite WAL Guard",
+        path: "src/ai_sentinel/ledger.py",
+        desc: "Thread-safe SQLite WAL ledger enforcing per-token, shared-pool, and global ceilings alongside leaky-bucket RPM limits and prompt-cache pricing."
+      },
+      "mod-cli": {
+        title: "CLI, OpenAPI & start.sh",
+        path: "src/ai_sentinel/__main__.py · openapi.py · start.sh",
+        desc: "Server/token CLI entrypoints, single-source OpenAPI 3.1.0 + offline /docs UI generator, and Podman/Docker container wrapper forwarding env secrets safely."
+      },
+      "mod-tests": {
+        title: "tests/ · 60+ Unit & Podman E2E",
+        path: "tests/test_*.py",
+        desc: "Automated coverage across crypto isolation, SQLite budget gates, SSE streaming, token CLI, start.sh dry-run, and live rootless Podman container runs.",
+        caveat: true
+      }
+    };
+
+    const inspector = document.getElementById("node-inspector");
+    const nodes = document.querySelectorAll("#kg-root g[data-node-id]");
+    function selectNode(id) {
+      const info = NODE_INFO[id];
+      if (!info) return;
+      nodes.forEach((n) => n.classList.toggle("active", n.dataset.nodeId === id));
+      inspector.classList.toggle("caveat", Boolean(info.caveat));
+      inspector.innerHTML =
+        `<div class="inspector-title">${info.title}</div>` +
+        `<div class="inspector-path">${info.path}</div>` +
+        `<div class="inspector-desc">${info.desc}</div>`;
+    }
+    nodes.forEach((n) => n.addEventListener("click", () => selectNode(n.dataset.nodeId)));
+    selectNode("wiki-arch");
+  </script>
 </body>
 </html>

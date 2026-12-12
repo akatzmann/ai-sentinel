@@ -60,7 +60,7 @@ All development separates the **Control Plane** (Main Workspace) from the **Exec
 5. **No Raw `git commit` on Non-Trivial Changes:**
    - Never run ad-hoc `git commit -m "..."` for non-trivial changes. Always follow the [`git-commit`](.agents/skills/git-commit/SKILL.md) skill to enforce diff clustering, `[AI]` conventional messages, and the mandatory PII/secret/absolute-path check.
 6. **Idempotent Day-Zero Workspace Bootstrap (First-Run Gate):**
-   - If the workspace was freshly copied from `<template-repo>` (i.e., `.git/` or `.beads/` does not exist yet), run this **non-destructive, idempotent bootstrap** before executing any workflow step (and never overwrite existing files):
+   - If the workspace was freshly copied from a Six-Pillar template repository (i.e., `.git/` or `.beads/` does not exist yet), run this **non-destructive, idempotent bootstrap** before executing any workflow step (and never overwrite existing files):
      ```bash
      [ -d .git ] || git init
      [ -f openspec/config.yaml ] || openspec init --tools none --no-animation
