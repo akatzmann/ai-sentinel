@@ -92,6 +92,15 @@
       color: var(--muted);
       margin-bottom: 0.4rem;
     }
+    .inspector-link {
+      display: inline-block;
+      margin-top: 0.55rem;
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .inspector-link:hover { text-decoration: underline; }
     pre {
       background: var(--code-bg);
       color: var(--code-ink);
@@ -359,71 +368,85 @@ export UPSTREAM_API_KEY="sk-your-openai-key"
   </div>
 
   <script>
+    const GH = "https://github.com/akatzmann/ai-sentinel";
     const NODE_INFO = {
       "spec-main": {
         title: "Living Service Spec",
         path: "openspec/specs/ai-sentinel-service/spec.md",
+        url: `${GH}/blob/main/openspec/specs/ai-sentinel-service/spec.md`,
         desc: "Authoritative behavioral contract covering credential isolation, OpenAI/Azure/HF proxying, fail-closed budgeting, multi-tenant auth, token CLI, and offline OpenAPI docs."
       },
       "archive-core": {
         title: "Archive · Core Proxy (4 Cycles)",
-        path: "openspec/changes/archive/2026-11-07..2026-12-03-*",
+        path: "openspec/changes/archive/",
+        url: `${GH}/tree/main/openspec/changes/archive`,
         desc: "Initial proxy bootstrap, embeddings proxy, self-documenting OpenAPI/docs UI, and dual Podman/Docker start.sh lifecycle CLI."
       },
       "archive-mt": {
         title: "Archive · Multi-Tenant Guarding",
         path: "openspec/changes/archive/2026-12-10-add-multi-tenant-token-guarding/",
+        url: `${GH}/tree/main/openspec/changes/archive/2026-12-10-add-multi-tenant-token-guarding`,
         desc: "Added opt-in --multi-tenant SHA-256 client tokens over native Bearer/api-key headers, three-gate budget math, and live zero-restart SQLite token CLI."
       },
       "archive-hardening": {
         title: "Archive · Public Hardening",
         path: "openspec/changes/archive/2026-12-12-harden-public-config-and-openwiki-graph/",
+        url: `${GH}/tree/main/openspec/changes/archive/2026-12-12-harden-public-config-and-openwiki-graph`,
         desc: "Eliminated hardcoded secrets/endpoints in favor of SENTINEL_FERNET_KEY and portable OpenAI defaults, and added OpenWiki caveats plus this Knowledge Graph."
       },
       "wiki-arch": {
         title: "Architecture Overview",
         path: "openwiki/architecture/ai-sentinel.md",
+        url: `${GH}/blob/main/openwiki/architecture/ai-sentinel.md`,
         desc: "Single Source of Truth for runtime topology, SQLite WAL schema, three-gate budget engine, and full verification evidence."
       },
       "wiki-adr1": {
         title: "ADR-0001 · Zero-Dependency Container",
         path: "openwiki/adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md",
+        url: `${GH}/blob/main/openwiki/adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md`,
         desc: "Explains why Python stdlib HTTP + SQLite + RAM-only Fernet decryption was chosen over heavyweight third-party proxy frameworks."
       },
       "wiki-adr2": {
         title: "ADR-0002 · Multi-Tenant Guard",
         path: "openwiki/adr/ADR-0002-opt-in-multi-tenant-token-guarding.md",
+        url: `${GH}/blob/main/openwiki/adr/ADR-0002-opt-in-multi-tenant-token-guarding.md`,
         desc: "Documents opt-in backward compatibility, constant-time SHA-256 token verification, three-gate USD ceilings, and zero-HTTP-surface token administration."
       },
       "wiki-caveats": {
         title: "Caveats · Fail-Closed Gotchas",
         path: "openwiki/caveats/auth-and-proxy-gotchas.md",
+        url: `${GH}/blob/main/openwiki/caveats/auth-and-proxy-gotchas.md`,
         desc: "Dated institutional memory: missing-key fallback must preserve 401 auth under --multi-tenant, Bearer precedes api-key, secrets never enter argv, and budget_scope stays immutable.",
         caveat: true
       },
       "mod-crypto": {
         title: "crypto.py · Key Isolation",
         path: "src/ai_sentinel/crypto.py",
+        url: `${GH}/blob/main/src/ai_sentinel/crypto.py`,
         desc: "Normalizes 44-byte or 32-byte SENTINEL_FERNET_KEY values, decrypts read-only .enc files in memory, and resolves portable OpenAI/Azure/HF upstream config."
       },
       "mod-server": {
         title: "server.py · HTTP & SSE Proxy",
         path: "src/ai_sentinel/server.py",
+        url: `${GH}/blob/main/src/ai_sentinel/server.py`,
         desc: "ThreadingHTTPServer implementing chat/embeddings proxying, live SSE chunk forwarding, multi-tenant header auth, and deterministic mock replay."
       },
       "mod-ledger": {
         title: "ledger.py · SQLite WAL Guard",
         path: "src/ai_sentinel/ledger.py",
+        url: `${GH}/blob/main/src/ai_sentinel/ledger.py`,
         desc: "Thread-safe SQLite WAL ledger enforcing per-token, shared-pool, and global ceilings alongside leaky-bucket RPM limits and prompt-cache pricing."
       },
       "mod-cli": {
         title: "CLI, OpenAPI & start.sh",
         path: "src/ai_sentinel/__main__.py · openapi.py · start.sh",
+        url: `${GH}/blob/main/start.sh`,
         desc: "Server/token CLI entrypoints, single-source OpenAPI 3.1.0 + offline /docs UI generator, and Podman/Docker container wrapper forwarding env secrets safely."
       },
       "mod-tests": {
         title: "tests/ · 60+ Unit & Podman E2E",
         path: "tests/test_*.py",
+        url: `${GH}/tree/main/tests`,
         desc: "Automated coverage across crypto isolation, SQLite budget gates, SSE streaming, token CLI, start.sh dry-run, and live rootless Podman container runs.",
         caveat: true
       }
@@ -439,7 +462,8 @@ export UPSTREAM_API_KEY="sk-your-openai-key"
       inspector.innerHTML =
         `<div class="inspector-title">${info.title}</div>` +
         `<div class="inspector-path">${info.path}</div>` +
-        `<div class="inspector-desc">${info.desc}</div>`;
+        `<div class="inspector-desc">${info.desc}</div>` +
+        `<a class="inspector-link" href="${info.url}" target="_blank" rel="noopener noreferrer">Inspect on GitHub &rarr;</a>`;
     }
     nodes.forEach((n) => n.addEventListener("click", () => selectNode(n.dataset.nodeId)));
     selectNode("wiki-arch");

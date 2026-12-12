@@ -98,7 +98,7 @@ Explore the full institutional memory in [`openwiki/`](openwiki/index.md):
 - **[Architecture Overview](openwiki/architecture/ai-sentinel.md)** - topology, SQLite WAL schema, and runtime invariants.
 - **[ADR-0001](openwiki/adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md)** & **[ADR-0002](openwiki/adr/ADR-0002-opt-in-multi-tenant-token-guarding.md)** - why stdlib + SQLite + RAM-only keys, and why three-gate multi-tenant auth.
 - **[Production Caveats](openwiki/caveats/auth-and-proxy-gotchas.md)** - dated fail-closed auth, header precedence, and immutable scope gotchas.
-- **[Interactive Showcase](static-pages/index.html)** - offline static page with clickable OpenWiki Knowledge Graph explorer.
+- **[Interactive Knowledge Graph Showcase](https://akatzmann.github.io/ai-sentinel/)** - live GitHub Pages view with clickable OpenWiki Knowledge Graph nodes linking directly to source files.
 
 ---
 
