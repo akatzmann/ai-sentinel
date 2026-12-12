@@ -216,13 +216,19 @@ def main():
     key_manager = FernetKeyManager()
     try:
         upstream_config = key_manager.resolve_upstream_config(key_file_path=args.key_file)
-        if upstream_config.api_key:
-            print(f"[crypto] Upstream credentials decrypted successfully (provider: {upstream_config.provider})")
+        if upstream_config.api_key and (upstream_config.provider != "azure" or upstream_config.endpoint):
+            print(f"[crypto] Upstream credentials resolved (provider: {upstream_config.provider})")
+        elif upstream_config.api_key and upstream_config.provider == "azure" and not upstream_config.endpoint:
+            print("[crypto] UPSTREAM_PROVIDER=azure requires UPSTREAM_ENDPOINT; fallback to mock mode.")
+            args.mock = True
         else:
-            print(f"[crypto] No upstream key found at {args.key_file}; fallback to mock mode.")
+            print(
+                f"[crypto] No upstream key resolved (set UPSTREAM_API_KEY, or SENTINEL_FERNET_KEY + {args.key_file}); "
+                "fallback to mock mode."
+            )
             args.mock = True
     except Exception as e:
-        print(f"[crypto] Warning during key decryption: {e}; defaulting to mock mode.")
+        print(f"[crypto] Warning during key resolution: {e}; defaulting to mock mode.")
         upstream_config = key_manager.resolve_upstream_config(api_key="")
         args.mock = True
 

@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="kg-title kg-desc">
+  <title id="kg-title">AI Sentinel OpenWiki Knowledge Graph</title>
+  <desc id="kg-desc">Relationship map linking OpenSpec specifications and archived changes to OpenWiki architecture, ADRs, caveats, and Python runtime modules.</desc>
+  <defs>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#d97706"/>
+    </marker>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12.5px; fill: #475569; }
+      .zone-label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; fill: #475569; }
+      .node-title { font-size: 12.5px; font-weight: 700; fill: #0f172a; }
+      .node-sub { font-size: 10.5px; fill: #475569; }
+      .node-code { font-size: 9.2px; fill: #334155; }
+      .badge-txt { font-size: 9.5px; font-weight: 700; }
+      .edge { fill: none; stroke-width: 1.75; stroke-linecap: round; }
+      .legend-txt { font-size: 10.5px; fill: #475569; }
+    </style>
+  </defs>
+
+  <!-- Crisp Light-First Paper Canvas (60% neutral) -->
+  <rect x="0.5" y="0.5" width="959" height="559" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">AI Sentinel · OpenWiki Knowledge Graph</text>
+  <text x="32" y="58" class="font subtitle">How specs, archived changes, architectural decisions, caveats, and runtime code stay coupled across sessions</text>
+
+  <!-- Legend top right -->
+  <g transform="translate(628, 28)">
+    <rect x="0" y="0" width="10" height="10" rx="2" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="16" y="9" class="font legend-txt">Specs &amp; Code</text>
+    <rect x="102" y="0" width="10" height="10" rx="2" fill="#eff6ff" stroke="#2563eb" stroke-width="1.2"/>
+    <text x="118" y="9" class="font legend-txt">OpenWiki SSOT</text>
+    <rect x="218" y="0" width="10" height="10" rx="2" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/>
+    <text x="234" y="9" class="font legend-txt">Caveat Floor</text>
+  </g>
+
+  <!-- 3 Gestalt Super-Chunks (30% structural grouping) -->
+  <!-- Column 1: OpenSpec Control Plane -->
+  <rect x="24" y="78" width="276" height="444" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="40" y="102" class="font zone-label">1 · OPENSPEC CONTROL PLANE</text>
+
+  <!-- Column 2: OpenWiki Institutional Memory (Focal Hue) -->
+  <rect x="332" y="78" width="300" height="444" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.4"/>
+  <text x="348" y="102" class="font zone-label" fill="#1d4ed8">2 · OPENWIKI INSTITUTIONAL MEMORY</text>
+
+  <!-- Column 3: Runtime Modules & Tests -->
+  <rect x="664" y="78" width="272" height="444" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="680" y="102" class="font zone-label">3 · RUNTIME CODE &amp; HARNESS</text>
+
+  <!-- Connecting Edges (drawn behind nodes) -->
+  <!-- Spec -> Arch, ADR-1, ADR-2 -->
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 284 156 C 310 156, 322 156, 346 156"/>
+  <path class="edge" stroke="#64748b" marker-end="url(#arrow-slate)" d="M 284 176 C 314 176, 318 250, 346 250"/>
+  <path class="edge" stroke="#64748b" marker-end="url(#arrow-slate)" d="M 284 186 C 312 186, 316 344, 346 344"/>
+
+  <!-- Archived changes -> OpenWiki nodes -->
+  <path class="edge" stroke="#64748b" stroke-dasharray="4 3" marker-end="url(#arrow-slate)" d="M 284 268 C 312 268, 320 264, 346 264"/>
+  <path class="edge" stroke="#64748b" stroke-dasharray="4 3" marker-end="url(#arrow-slate)" d="M 284 360 C 312 360, 320 356, 346 356"/>
+  <path class="edge" stroke="#d97706" stroke-dasharray="4 3" marker-end="url(#arrow-amber)" d="M 284 456 C 312 456, 320 456, 346 456"/>
+
+  <!-- OpenWiki -> Runtime Code -->
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 146 C 642 146, 650 146, 678 146"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 168 C 644 168, 648 228, 678 228"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 254 C 644 254, 650 160, 678 160"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 344 C 644 344, 650 310, 678 310"/>
+  <path class="edge" stroke="#2563eb" marker-end="url(#arrow-blue)" d="M 616 360 C 642 360, 650 390, 678 390"/>
+  <path class="edge" stroke="#d97706" marker-end="url(#arrow-amber)" d="M 616 446 C 648 446, 648 242, 678 242"/>
+  <path class="edge" stroke="#d97706" marker-end="url(#arrow-amber)" d="M 616 468 C 648 468, 652 468, 678 468"/>
+
+  <!-- ==================== COLUMN 1 NODES ==================== -->
+  <g data-node-id="spec-main">
+    <rect x="40" y="120" width="244" height="78" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3"/>
+    <text x="54" y="143" class="font node-title">Living Service Spec</text>
+    <text x="54" y="160" class="mono node-code">openspec/specs/ai-sentinel-service/</text>
+    <text x="54" y="180" class="font node-sub">Auth · Budgets · Streaming · CLI · OpenAPI</text>
+  </g>
+
+  <g data-node-id="archive-core">
+    <rect x="40" y="218" width="244" height="84" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="54" y="240" class="font node-title">Archive · Core Proxy (Nov-Dec)</text>
+    <text x="54" y="258" class="mono node-code">bootstrap-ai-sentinel</text>
+    <text x="54" y="274" class="mono node-code">add-embeddings · openapi · start-sh</text>
+    <text x="54" y="291" class="font node-sub">4 completed OpenSpec cycles</text>
+  </g>
+
+  <g data-node-id="archive-mt">
+    <rect x="40" y="318" width="244" height="78" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="54" y="340" class="font node-title">Archive · Multi-Tenant Guarding</text>
+    <text x="54" y="358" class="mono node-code">2026-12-10-add-multi-tenant-...</text>
+    <text x="54" y="378" class="font node-sub">3-gate USD caps · SHA-256 tokens · CLI</text>
+  </g>
+
+  <g data-node-id="archive-hardening">
+    <rect x="40" y="412" width="244" height="84" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="54" y="434" class="font node-title">Archive · Public Hardening</text>
+    <text x="54" y="452" class="mono node-code">2026-12-12-harden-public-config</text>
+    <text x="54" y="472" class="font node-sub">Zero hardcoded keys · OpenAI defaults</text>
+    <text x="54" y="486" class="font node-sub">OpenWiki caveats &amp; knowledge graph</text>
+  </g>
+
+  <!-- ==================== COLUMN 2 NODES (OpenWiki SSOT) ==================== -->
+  <g data-node-id="wiki-arch">
+    <rect x="348" y="120" width="268" height="78" rx="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+    <text x="362" y="143" class="font node-title" fill="#1e3a8a">Architecture Overview</text>
+    <text x="362" y="160" class="mono node-code">openwiki/architecture/ai-sentinel.md</text>
+    <text x="362" y="180" class="font node-sub">Runtime topology · WAL schema · invariants</text>
+  </g>
+
+  <g data-node-id="wiki-adr1">
+    <rect x="348" y="216" width="268" height="78" rx="9" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3"/>
+    <text x="362" y="239" class="font node-title">ADR-0001 · Zero-Dep Container</text>
+    <text x="362" y="256" class="mono node-code">openwiki/adr/ADR-0001-*.md</text>
+    <text x="362" y="276" class="font node-sub">Stdlib HTTP + SQLite + RAM-only Fernet</text>
+  </g>
+
+  <g data-node-id="wiki-adr2">
+    <rect x="348" y="312" width="268" height="78" rx="9" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3"/>
+    <text x="362" y="335" class="font node-title">ADR-0002 · Multi-Tenant Guard</text>
+    <text x="362" y="352" class="mono node-code">openwiki/adr/ADR-0002-*.md</text>
+    <text x="362" y="372" class="font node-sub">Native Bearer/api-key · 3-gate USD caps</text>
+  </g>
+
+  <g data-node-id="wiki-caveats">
+    <rect x="348" y="408" width="268" height="90" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+    <text x="362" y="431" class="font node-title" fill="#92400e">Caveats · Fail-Closed Gotchas</text>
+    <text x="362" y="448" class="mono node-code">openwiki/caveats/auth-and-proxy-gotchas.md</text>
+    <text x="362" y="468" class="font node-sub">Missing-key 401 trap · Header precedence</text>
+    <text x="362" y="484" class="font node-sub">Env-only Fernet · Immutable budget_scope</text>
+  </g>
+
+  <!-- ==================== COLUMN 3 NODES (Runtime Code) ==================== -->
+  <g data-node-id="mod-crypto">
+    <rect x="680" y="120" width="240" height="62" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="142" class="font node-title">crypto.py · Key Isolation</text>
+    <text x="694" y="162" class="font node-sub">SENTINEL_FERNET_KEY · Upstream config</text>
+  </g>
+
+  <g data-node-id="mod-server">
+    <rect x="680" y="198" width="240" height="64" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="220" class="font node-title">server.py · HTTP &amp; SSE Proxy</text>
+    <text x="694" y="240" class="font node-sub">Auth · Streaming · Mock replay</text>
+  </g>
+
+  <g data-node-id="mod-ledger">
+    <rect x="680" y="278" width="240" height="64" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="300" class="font node-title">ledger.py · SQLite WAL Guard</text>
+    <text x="694" y="320" class="font node-sub">3-gate USD caps · SHA-256 tokens · RPM</text>
+  </g>
+
+  <g data-node-id="mod-cli">
+    <rect x="680" y="358" width="240" height="64" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+    <text x="694" y="380" class="font node-title">CLI, OpenAPI &amp; start.sh</text>
+    <text x="694" y="400" class="font node-sub">Token CLI · /docs UI · Podman/Docker</text>
+  </g>
+
+  <g data-node-id="mod-tests">
+    <rect x="680" y="438" width="240" height="60" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+    <text x="694" y="460" class="font node-title" fill="#92400e">tests/ · 60+ Unit &amp; Podman E2E</text>
+    <text x="694" y="480" class="font node-sub">Auth · Crypto · Ledger · Container CLI</text>
+  </g>
+
+  <!-- Subtle Footer Caption -->
+  <text x="32" y="544" class="font legend-txt">Built with Six Pillars · Control Plane (OpenSpec + Beads + OpenWiki) coupled to Worktree TDD execution</text>
+</svg>

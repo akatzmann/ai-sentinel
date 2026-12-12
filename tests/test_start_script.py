@@ -43,8 +43,30 @@ class TestStartScriptCLI(unittest.TestCase):
         self.assertIn("SENTINEL_SESSION_BUDGET_USD=0.25", out)
         self.assertIn("SENTINEL_DAILY_BUDGET_USD=2.00", out)
         self.assertIn("SENTINEL_RATE_LIMIT_RPM=30", out)
-        self.assertIn("DEFAULT_MODEL=gpt-6.1-sol", out)
+        self.assertIn("DEFAULT_MODEL=gpt-4o-mini", out)
         self.assertIn("DEFAULT_EMBEDDING_MODEL=text-embedding-3-large", out)
+
+    def test_dry_run_env_key_and_fernet_key_passthrough(self):
+        res_api = self._run(
+            "start",
+            "--dry-run",
+            env={"UPSTREAM_API_KEY": "sk-synthetic-demo", "SENTINEL_KEY_FILE": "/nonexistent/nope.enc"},
+        )
+        self.assertEqual(res_api.returncode, 0, msg=res_api.stderr)
+        self.assertIn("-e UPSTREAM_API_KEY", res_api.stdout)
+        # Never leak the secret value onto the container CLI line
+        self.assertNotIn("sk-synthetic-demo", res_api.stdout)
+        self.assertNotIn("/keys/oai_key.enc", res_api.stdout)
+
+        res_fernet = self._run(
+            "start",
+            "--dry-run",
+            "--mock",
+            env={"SENTINEL_FERNET_KEY": "synthetic-fernet-key"},
+        )
+        self.assertEqual(res_fernet.returncode, 0, msg=res_fernet.stderr)
+        self.assertIn("-e SENTINEL_FERNET_KEY", res_fernet.stdout)
+        self.assertNotIn("synthetic-fernet-key", res_fernet.stdout)
 
     def test_dry_run_foreground_and_custom_overrides(self):
         res = self._run(

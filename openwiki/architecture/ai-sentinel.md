@@ -12,7 +12,7 @@ tags:
 status: "stable"
 verified:
   by: "ai-agent"
-  at: "2026-12-10T21:55:00Z"
+  at: "2026-12-12T14:05:00Z"
 sources:
   - resource: "src/ai_sentinel/ledger.py"
   - resource: "src/ai_sentinel/server.py"
@@ -24,7 +24,9 @@ sources:
 # Architecture: AI Sentinel Proxy
 
 ## Purpose
-The AI Sentinel is a zero-dependency, containerized HTTP reverse proxy designed to eliminate upstream API key leakage and protect users from runaway development token costs across both chat completions and embeddings, with optional multi-tenant client token guarding ([ADR-0001](../adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md), [ADR-0002](../adr/ADR-0002-opt-in-multi-tenant-token-guarding.md)).
+The AI Sentinel is a zero-dependency, containerized HTTP reverse proxy designed to eliminate upstream API key leakage and protect users from runaway development token costs across both chat completions and embeddings, with optional multi-tenant client token guarding ([ADR-0001](../adr/ADR-0001-zero-dependency-containerized-cost-sentinel.md), [ADR-0002](../adr/ADR-0002-opt-in-multi-tenant-token-guarding.md), [Caveats](../caveats/auth-and-proxy-gotchas.md)).
+
+![OpenWiki Knowledge Graph](../knowledge-graph.svg)
 
 ## System Components
 
@@ -54,7 +56,7 @@ flowchart TD
   - `transactions`: includes additive `token_id` and immutable `budget_scope` (`"shared"` | `"custom"`) columns migrated idempotently on pre-existing databases.
 
 ## Security & Operational Invariants
-1. **Upstream Key Isolation:** Decrypted upstream key is held in RAM only (RFC 4648 `base64.urlsafe_b64encode` for cross-version `cryptography` compatibility) and injected solely into outbound provider headers.
+1. **Upstream Key Isolation:** Decrypted upstream keys are held in RAM only (with zero hardcoded symmetric keys or personal endpoints in source; `SENTINEL_FERNET_KEY` supplies the Fernet key at runtime, supporting both 44-byte URL-safe base64 keys and legacy 32-byte raw keys via `base64.urlsafe_b64encode`) and injected solely into outbound provider headers. Default upstream provider is `openai` (`https://api.openai.com`), while `azure` requires an explicit `UPSTREAM_ENDPOINT`.
 2. **Opt-In Multi-Tenant Auth (`--multi-tenant` / `SENTINEL_MULTI_TENANT=true`, default `false`):**
    - Disabled by default for 100% backward compatibility.
    - When enabled (without explicit `--mock`), all chat/embedding routes (including `X-Mock-Mode: true` and missing-key fallback states) require an active `sk-snt-...` token via `Authorization: Bearer` or `api-key` and fail closed with HTTP `401` (`invalid_api_key`).
