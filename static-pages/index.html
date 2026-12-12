@@ -69,6 +69,28 @@
       padding: 1.5rem;
       margin-bottom: 1.5rem;
     }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.5rem;
+    }
+    .section-head h2 { margin-bottom: 0; }
+    .btn-wiki {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.45rem 0.9rem;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 0.86rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .btn-wiki:hover { background: #1d4ed8; }
     h2 { font-size: 1.25rem; font-weight: 700; margin-bottom: 0.75rem; }
     .hint { font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem; }
     .graph-wrap { width: 100%; overflow-x: auto; }
@@ -146,8 +168,11 @@
     </div>
 
     <section>
-      <h2>Interactive OpenWiki Knowledge Graph</h2>
-      <p class="hint">Click any node in the graph below to inspect how OpenSpec specifications, OpenWiki institutional memory, and runtime code connect across development cycles.</p>
+      <div class="section-head">
+        <h2>Interactive Architecture &amp; Knowledge Map</h2>
+        <a class="btn-wiki" href="./wiki/">Launch OpenWiki Graph &amp; Reader &rarr;</a>
+      </div>
+      <p class="hint">Click any node below to inspect its GitHub source, or launch the full interactive <strong>OpenWiki visualizer</strong> (force-directed link graph + live Markdown reader) hosted at <code>/wiki/</code>.</p>
       <div class="graph-wrap" id="kg-root">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="kg-title kg-desc">
   <title id="kg-title">AI Sentinel OpenWiki Knowledge Graph</title>
