@@ -21,7 +21,7 @@ MAX_DAILY_BUDGET="${SENTINEL_MAX_DAILY_BUDGET_USD:-}"
 MAX_SESSION_BUDGET="${SENTINEL_MAX_SESSION_BUDGET_USD:-}"
 MULTI_TENANT="${SENTINEL_MULTI_TENANT:-false}"
 MAX_RPM="${SENTINEL_RATE_LIMIT_RPM:-30}"
-DEFAULT_MODEL="${DEFAULT_MODEL:-gpt-6.1-sol}"
+DEFAULT_MODEL="${DEFAULT_MODEL:-gpt-4o-mini}"
 DEFAULT_EMBEDDING_MODEL="${DEFAULT_EMBEDDING_MODEL:-text-embedding-3-large}"
 UPSTREAM_PROVIDER="${UPSTREAM_PROVIDER:-}"
 UPSTREAM_ENDPOINT="${UPSTREAM_ENDPOINT:-}"
@@ -66,7 +66,7 @@ Options:
       --max-daily-budget <usd> SENTINEL_MAX_DAILY_BUDGET_USD (global hard ceiling across all tokens)
       --max-session-budget <usd> SENTINEL_MAX_SESSION_BUDGET_USD (optional global session ceiling)
       --max-rpm <n>            SENTINEL_RATE_LIMIT_RPM (default: 30)
-      --model <id>             DEFAULT_MODEL (default: gpt-6.1-sol)
+      --model <id>             DEFAULT_MODEL (default: gpt-4o-mini)
       --embedding-model <id>   DEFAULT_EMBEDDING_MODEL (default: text-embedding-3-large)
       --provider <name>        UPSTREAM_PROVIDER (azure | openai | huggingface)
       --endpoint <url>         UPSTREAM_ENDPOINT override
@@ -252,12 +252,18 @@ do_start() {
 
   if [[ "$MOCK_MODE" -eq 1 ]]; then
     args+=(-e "SENTINEL_DEFAULT_MOCK=true")
+  elif [[ -n "${UPSTREAM_API_KEY:-}" ]]; then
+    args+=(-e "UPSTREAM_API_KEY")
   else
     if [[ "$DRY_RUN" -eq 0 && ! -f "$KEY_FILE" ]]; then
-      echo "Error: encrypted key file not found at '${KEY_FILE}'. Pass --key-file <path> or --mock." >&2
+      echo "Error: no UPSTREAM_API_KEY set and encrypted key file not found at '${KEY_FILE}'. Pass --mock, export UPSTREAM_API_KEY, or pass --key-file <path> with SENTINEL_FERNET_KEY." >&2
       exit 1
     fi
     args+=(-v "${KEY_FILE}:/keys/oai_key.enc:ro")
+  fi
+
+  if [[ -n "${SENTINEL_FERNET_KEY:-}" ]]; then
+    args+=(-e "SENTINEL_FERNET_KEY")
   fi
 
   args+=(
