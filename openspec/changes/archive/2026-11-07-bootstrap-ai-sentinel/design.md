@@ -46,7 +46,7 @@ flowchart TD
 - **Rationale:** Minimizes container image footprint (<100MB), boots in <200ms, and eliminates third-party CVE vulnerability exposure.
 
 ### 2. Fernet Key Decryption & Containment
-- **Decision:** Mount the encrypted key file into the container at `/keys/oai_key.enc` (read-only). Container reads the file on startup, derives Fernet decryptor with the hardcoded key `b'0123456789abcdef0123456789abcdef'`, and holds the decrypted upstream secret strictly in process memory.
+- **Decision:** Mount the encrypted key file into the container at `/keys/oai_key.enc` (read-only). Container reads the file on startup, derives Fernet decryptor using the runtime-supplied `SENTINEL_FERNET_KEY` (hardened in `2026-12-12-harden-public-config-and-openwiki-graph`), and holds the decrypted upstream secret strictly in process memory.
 - **Rationale:** Downstream clients never touch or see the real Azure/OpenAI credentials. If a client container is compromised, the upstream credentials are not leaked.
 
 ### 3. Fail-Closed Budget Ledger

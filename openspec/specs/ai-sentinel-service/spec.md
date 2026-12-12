@@ -6,15 +6,15 @@ Self-contained, low-overhead HTTP proxy providing in-memory Fernet key decryptio
 ## Requirements
 
 ### Requirement: In-Memory Fernet Key Decryption
-The system SHALL read an encrypted key file on startup, decrypt it in-memory using the established Fernet key derivation, and inject upstream credentials without writing plain secrets to disk or returning them to clients.
+The system SHALL never embed a hardcoded Fernet encryption key or personal upstream endpoint in source code or tests. When decrypting an encrypted key file on startup, the system SHALL obtain the Fernet key exclusively from an explicit constructor argument or the `SENTINEL_FERNET_KEY` environment variable (supporting both standard 44-byte URL-safe base64 keys and raw 32-byte keys normalized via `base64.urlsafe_b64encode`), decrypt the key file strictly in memory without writing plaintext secrets to disk, and default to portable `UPSTREAM_PROVIDER=openai` (`https://api.openai.com`) while requiring an explicit `UPSTREAM_ENDPOINT` for `azure`.
 
 #### Scenario: Successful key decryption on startup
-- **WHEN** the sentinel service starts up with a valid Fernet-encrypted key file at `/keys/oai_key.enc`
+- **WHEN** the sentinel service starts up with `SENTINEL_FERNET_KEY` and a valid Fernet-encrypted key file at `/keys/oai_key.enc`
 - **THEN** it SHALL decrypt the secret into memory and set the upstream client authentication headers
 
-#### Scenario: Missing or unreadable key file
-- **WHEN** the key file is missing and no fallback plaintext key is configured
-- **THEN** the service SHALL log an explicit configuration error and restrict operations strictly to mock mode
+#### Scenario: Missing or unreadable key file or unset SENTINEL_FERNET_KEY
+- **WHEN** the key file is missing or `SENTINEL_FERNET_KEY` is unset and no `UPSTREAM_API_KEY` is configured
+- **THEN** `decrypt_bytes`/`decrypt_file` SHALL raise `ValueError` or `FileNotFoundError`, and startup SHALL log an explicit configuration notice and restrict operations strictly to mock mode (preserving multi-tenant `401` enforcement when `--multi-tenant` is active)
 
 ### Requirement: OpenAI and Azure Compatible Chat Completions Proxy
 The system SHALL expose `/v1/chat/completions` and `/openai/deployments/{deployment_id}/chat/completions` endpoints that accept standard OpenAI JSON payloads and forward them to the configured upstream provider.
@@ -90,7 +90,7 @@ The system SHALL expose `POST /v1/embeddings`, `POST /hf/v1/embeddings`, and `PO
 - **THEN** decryption succeeds identically without raising `ValueError`
 
 ### Requirement: Container Lifecycle Start Script CLI
-The repository SHALL provide an executable `start.sh` script supporting `start`, `stop`, `replace`, `build`, `status`, `logs`, `token`, and `help` subcommands with `--daemon`/`--foreground`, `--build`, `--mock`, `--dry-run`, `--multi-tenant`, `--max-daily-budget`, `--max-session-budget`, and runtime budget/model/key-file flags across Podman and Docker.
+The repository SHALL provide an executable `start.sh` script supporting `start`, `stop`, `replace`, `build`, `status`, `logs`, `token`, and `help` subcommands with `--daemon`/`--foreground`, `--build`, `--mock`, `--dry-run`, `--multi-tenant`, `--max-daily-budget`, `--max-session-budget`, and runtime budget/model/key-file flags across Podman and Docker, defaulting `DEFAULT_MODEL` to `gpt-4o-mini` and forwarding `UPSTREAM_API_KEY` and `SENTINEL_FERNET_KEY` by variable name (never leaking values into argv).
 
 #### Scenario: Help output documents subcommands and flags
 - **WHEN** `./start.sh help` or `./start.sh --help` is invoked
