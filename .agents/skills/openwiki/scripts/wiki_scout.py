@@ -583,6 +583,7 @@ def _evaluate_staleness(
 
             git_dt = _git_last_commit_utc(project_root, rel_res, git_cache) if has_git else None
             if git_dt is not None:
+                committed_stale = False
                 if git_dt > verified_dt:
                     # Allow same-commit atomic code+wiki updates where verified.at was stamped just before git commit
                     same_commit_grace = (
@@ -591,8 +592,9 @@ def _evaluate_staleness(
                         and (git_dt - verified_dt).total_seconds() <= 300.0
                     )
                     if not same_commit_grace:
+                        committed_stale = True
                         reasons.append(f"source modified after verified.at: {rel_res}")
-                elif dirty_paths and rel_res in dirty_paths and res_mtime > verified_epoch:
+                if not committed_stale and dirty_paths and rel_res in dirty_paths and res_mtime > verified_epoch:
                     reasons.append(f"source modified after verified.at (uncommitted): {rel_res}")
             elif res_mtime > verified_epoch and res_mtime > page_mtime + 60.0:
                 reasons.append(f"source modified after verified.at: {rel_res}")

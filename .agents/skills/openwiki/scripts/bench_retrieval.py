@@ -7,7 +7,10 @@ Measures:
   2. Automated retrieval quality (`R@1`, `R@3`, `R@5`, `MRR`) and end-to-end CLI
      latency (`median`, `P10`, `P90`, `P5`, `P95`) on single-change archived
      `openspec/changes/archive/*/proposal.md` histories where ground-truth
-     `openwiki/` pages were committed alongside the archived change.
+     `openwiki/` pages were committed alongside the archived change:
+       - All matching project pages
+       - Specific ADR & Caveat discovery (excluding hub pages)
+       - Larger wikis (>= 25 project pages), when present in the cohort
 
 Usage:
   python3 .agents/skills/openwiki/scripts/bench_retrieval.py
@@ -125,7 +128,6 @@ def extract_query_from_proposal(proposal_path: Path) -> str:
     except OSError:
         return ""
 
-    # Strip optional YAML frontmatter
     if raw.startswith("---"):
         parts = raw.split("---", 2)
         if len(parts) == 3:
@@ -139,7 +141,9 @@ def extract_query_from_proposal(proposal_path: Path) -> str:
     for line in lines:
         s = line.strip()
         if not title and s.startswith("# "):
-            title = re.sub(r"^#\s*(?:Change|Proposal|RFC)\s*:\s*", "", s, flags=re.IGNORECASE).strip()
+            cand = re.sub(r"^#\s*(?:Change|Proposal|RFC)\s*:?\s*", "", s, flags=re.IGNORECASE).strip()
+            if len(cand.split()) >= 2:
+                title = cand
             continue
         if re.match(r"^##\s+(?:Why|Summary|Problem|Context|Motivation)\b", s, flags=re.IGNORECASE):
             in_why = True
@@ -152,21 +156,16 @@ def extract_query_from_proposal(proposal_path: Path) -> str:
                 if len(" ".join(why_lines).split()) >= 18:
                     break
 
-    parts_text: list[str] = []
-    if title:
-        parts_text.append(strip_markdown(title))
+    if not title:
+        slug = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", proposal_path.parent.name)
+        title = slug.replace("-", " ")
+
+    parts_text: list[str] = [strip_markdown(title)]
     if why_lines:
         first_sent = re.split(r"(?<=[.!?])\s+", strip_markdown(" ".join(why_lines)), maxsplit=1)[0]
         parts_text.append(first_sent)
 
-    combined = " ".join(parts_text).strip()
-    if not combined:
-        # Fallback to archived directory slug (strip leading YYYY-MM-DD-)
-        slug = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", proposal_path.parent.name)
-        combined = slug.replace("-", " ")
-
-    # Keep query compact (~12 words max) for realistic search phrasing
-    words = combined.split()
+    words = " ".join(parts_text).split()
     return " ".join(words[:12])
 
 
@@ -190,7 +189,6 @@ def audit_repo(repo: Path, exclude_prefixes: list[str]) -> dict[str, Any]:
     data = json.loads(chk.stdout) if chk.stdout.strip() else {}
     summary = data.get("summary", {})
 
-    # Count project wiki pages (excluding specified prefixes and INSTRUCTIONS/index)
     all_md = [
         p.relative_to(openwiki_dir).as_posix()
         for p in openwiki_dir.rglob("*.md")
@@ -204,7 +202,6 @@ def audit_repo(repo: Path, exclude_prefixes: list[str]) -> dict[str, Any]:
     adrs = [rel for rel in project_pages if rel.startswith("adr/")]
     caveats = [rel for rel in project_pages if rel.startswith("caveats/")]
 
-    # Filter errors/warnings to project scope when exclude_prefixes is set
     def in_scope(item: dict[str, Any]) -> bool:
         p = str(item.get("path", ""))
         rel = p[len("openwiki/"):] if p.startswith("openwiki/") else p
@@ -254,7 +251,6 @@ def extract_ground_truth_cases(repo: Path, exclude_prefixes: list[str]) -> list[
             continue
 
         rel_proposal = proposal.relative_to(repo).as_posix()
-        # Find commits that added/renamed this archived proposal
         log_proc = run_cmd([
             "git", "-C", str(repo), "log", "--diff-filter=AR",
             "--format=%H", "-n", "1", "--", rel_proposal,
@@ -268,7 +264,6 @@ def extract_ground_truth_cases(repo: Path, exclude_prefixes: list[str]) -> list[
         ])
         touched = [ln.strip() for ln in files_proc.stdout.splitlines() if ln.strip()]
 
-        # Exclude bulk-archive commits touching >1 distinct archived change directory
         archived_dirs_in_commit = {
             parts[3]
             for f in touched
@@ -303,11 +298,22 @@ def extract_ground_truth_cases(repo: Path, exclude_prefixes: list[str]) -> list[
     return cases
 
 
+def _query_tokens(query: str) -> list[str]:
+    return sorted({
+        tok.lower()
+        for tok in re.findall(r"[A-Za-z0-9_]+", query)
+        if len(tok) >= 3 and tok.lower() not in STOPWORDS
+    })
+
+
 def search_wiki_scout(openwiki_dir: Path, query: str, exclude_prefixes: list[str]) -> tuple[list[str], float]:
+    # Request a wider top-N when filtering out non-project vaults (e.g. user/, teams/)
+    # so candidate pools stay comparable to unfiltered ripgrep scans.
+    limit = "50" if exclude_prefixes else "10"
     t0 = time.perf_counter()
     proc = run_cmd([
         sys.executable, "-B", str(WIKI_SCOUT), "search",
-        "--root", str(openwiki_dir), query, "--limit", "10", "--json",
+        "--root", str(openwiki_dir), query, "--limit", limit, "--json",
     ])
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     if proc.returncode != 0 or not proc.stdout.strip():
@@ -326,41 +332,56 @@ def search_wiki_scout(openwiki_dir: Path, query: str, exclude_prefixes: list[str
     return ranked, elapsed_ms
 
 
-def search_rg_or_ranked(openwiki_dir: Path, query: str, exclude_prefixes: list[str]) -> tuple[list[str], float]:
-    tokens = sorted({
-        tok.lower()
-        for tok in re.findall(r"[A-Za-z0-9_]+", query)
-        if len(tok) >= 3 and tok.lower() not in STOPWORDS
-    })
+def search_rg_count(openwiki_dir: Path, query: str, exclude_prefixes: list[str]) -> tuple[list[str], float]:
+    tokens = _query_tokens(query)
     if not tokens:
         return [], 0.0
 
     pattern = "(" + "|".join(re.escape(t) for t in tokens) + ")"
-    cmd = ["rg", "-i", "-o", "--no-heading", "--glob", "*.md", pattern, str(openwiki_dir)]
+    cmd = ["rg", "-i", "-c", "--glob", "*.md", pattern, str(openwiki_dir)]
     t0 = time.perf_counter()
     proc = run_cmd(cmd)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-    # Score each file by (distinct matched query tokens, total hit count)
-    distinct_hits: dict[str, set[str]] = {}
-    total_hits: dict[str, int] = {}
+    hits: list[tuple[int, str]] = []
     for line in proc.stdout.splitlines():
         if ":" not in line:
             continue
-        file_part, match_part = line.split(":", 1)
+        file_part, count_part = line.rsplit(":", 1)
         try:
             rel = Path(file_part).resolve().relative_to(openwiki_dir.resolve()).as_posix()
+            cnt = int(count_part.strip())
+        except (ValueError, OSError):
+            continue
+        if is_content_wiki_page(rel, exclude_prefixes):
+            hits.append((cnt, rel))
+
+    hits.sort(key=lambda item: (-item[0], item[1]))
+    return [rel for _, rel in hits], elapsed_ms
+
+
+def search_rg_files(openwiki_dir: Path, query: str, exclude_prefixes: list[str]) -> tuple[list[str], float]:
+    tokens = _query_tokens(query)
+    if not tokens:
+        return [], 0.0
+
+    pattern = "(" + "|".join(re.escape(t) for t in tokens) + ")"
+    cmd = ["rg", "-i", "-l", "--glob", "*.md", pattern, str(openwiki_dir)]
+    t0 = time.perf_counter()
+    proc = run_cmd(cmd)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+    ranked: list[str] = []
+    for line in sorted(proc.stdout.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rel = Path(line).resolve().relative_to(openwiki_dir.resolve()).as_posix()
         except ValueError:
             continue
-        if not is_content_wiki_page(rel, exclude_prefixes):
-            continue
-        distinct_hits.setdefault(rel, set()).add(match_part.strip().lower())
-        total_hits[rel] = total_hits.get(rel, 0) + 1
-
-    ranked = sorted(
-        total_hits.keys(),
-        key=lambda rel: (-len(distinct_hits[rel]), -total_hits[rel], rel),
-    )
+        if is_content_wiki_page(rel, exclude_prefixes) and rel not in ranked:
+            ranked.append(rel)
     return ranked, elapsed_ms
 
 
@@ -401,26 +422,31 @@ def score_ranking(ranked: list[str], ground_truth: list[str]) -> tuple[int, int,
     )
 
 
-def evaluate_method(
+def score_cached_runs(
     cases: list[dict[str, Any]],
-    exclude_prefixes: list[str],
-    fn,
+    runs_by_key: dict[tuple[str, str], tuple[list[str], float]],
+    gt_filter=None,
 ) -> dict[str, Any]:
     r1 = r3 = r5 = 0
     mrr_sum = 0.0
     latencies_ms: list[float] = []
+    n = 0
 
     for case in cases:
-        openwiki_dir = Path(case["repo_path"]) / "openwiki"
-        ranked, elapsed_ms = fn(openwiki_dir, case["query"], exclude_prefixes)
+        gt = case["ground_truth"]
+        if gt_filter is not None:
+            gt = [p for p in gt if gt_filter(p)]
+            if not gt:
+                continue
+        n += 1
+        ranked, elapsed_ms = runs_by_key[(case["repo"], case["change"])]
         latencies_ms.append(elapsed_ms)
-        h1, h3, h5, rr = score_ranking(ranked, case["ground_truth"])
+        h1, h3, h5, rr = score_ranking(ranked, gt)
         r1 += h1
         r3 += h3
         r5 += h5
         mrr_sum += rr
 
-    n = len(cases)
     return {
         "n": n,
         "r1": round(r1 / n, 4) if n else 0.0,
@@ -466,6 +492,7 @@ def main() -> int:
     exclude_prefixes = list(args.exclude_prefixes)
 
     audits = [audit_repo(repo, exclude_prefixes) for repo in repo_paths]
+    large_repo_names = {a["repo"] for a in audits if a.get("project_pages", 0) >= 25}
 
     all_cases: list[dict[str, Any]] = []
     cases_by_repo: dict[str, int] = {}
@@ -475,24 +502,45 @@ def main() -> int:
         all_cases.extend(rcases)
 
     has_rg = shutil.which("rg") is not None
-    retrieval: dict[str, Any] = {
-        "total_cases": len(all_cases),
-        "cases_by_repo": cases_by_repo,
-        "rg_available": has_rg,
-        "methods": {},
-    }
+    method_fns = [("wiki_scout_fts5", search_wiki_scout)]
+    if has_rg:
+        method_fns.extend([
+            ("rg_count_sorted", search_rg_count),
+            ("rg_files_default", search_rg_files),
+            ("rg_literal", search_rg_literal),
+        ])
 
+    # Run each retriever once per case and score all slices from the same runs
+    cached_runs: dict[str, dict[tuple[str, str], tuple[list[str], float]]] = {}
+    for key, fn in method_fns:
+        runs: dict[tuple[str, str], tuple[list[str], float]] = {}
+        for case in all_cases:
+            openwiki_dir = Path(case["repo_path"]) / "openwiki"
+            runs[(case["repo"], case["change"])] = fn(openwiki_dir, case["query"], exclude_prefixes)
+        cached_runs[key] = runs
+
+    large_cases = [c for c in all_cases if c["repo"] in large_repo_names]
+    slices: dict[str, dict[str, Any]] = {}
     if all_cases:
-        retrieval["methods"]["wiki_scout_fts5"] = evaluate_method(
-            all_cases, exclude_prefixes, search_wiki_scout
-        )
-        if has_rg:
-            retrieval["methods"]["rg_or_ranked"] = evaluate_method(
-                all_cases, exclude_prefixes, search_rg_or_ranked
+        slices["all_pages"] = {
+            key: score_cached_runs(all_cases, cached_runs[key])
+            for key, _ in method_fns
+        }
+        adr_cav = {
+            key: score_cached_runs(
+                all_cases,
+                cached_runs[key],
+                gt_filter=lambda rel: rel.startswith(("adr/", "caveats/")),
             )
-            retrieval["methods"]["rg_literal"] = evaluate_method(
-                all_cases, exclude_prefixes, search_rg_literal
-            )
+            for key, _ in method_fns
+        }
+        if adr_cav["wiki_scout_fts5"]["n"] > 0:
+            slices["adr_and_caveats"] = adr_cav
+        if large_cases:
+            slices["large_wikis_25p"] = {
+                key: score_cached_runs(large_cases, cached_runs[key])
+                for key, _ in method_fns
+            }
 
     report = {
         "cohort": {
@@ -505,7 +553,12 @@ def main() -> int:
             "total_stale_pages": sum(a.get("stale_pages", 0) for a in audits),
         },
         "audits": audits,
-        "retrieval": retrieval,
+        "retrieval": {
+            "total_cases": len(all_cases),
+            "cases_by_repo": cases_by_repo,
+            "rg_available": has_rg,
+            "slices": slices,
+        },
     }
 
     if args.json:
@@ -531,28 +584,39 @@ def main() -> int:
         f"{c['total_errors']} errors, {c['total_broken_links']} broken links, {c['total_stale_pages']} stale pages.\n"
     )
 
-    print(f"## Archived-Change Retrieval Benchmark (`n = {retrieval['total_cases']}`)\n")
     if not all_cases:
         print("No single-change archived proposals with co-committed openwiki/ pages found.")
         return 0
 
-    print("| Method | R@1 | R@3 | R@5 | MRR | Median (ms) | P10-P90 (ms) | P5-P95 (ms) |")
-    print("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     labels = {
         "wiki_scout_fts5": "`wiki_scout.py search` (FTS5/BM25)",
-        "rg_or_ranked": "Tuned count-ranked `rg` OR",
-        "rg_literal": "Literal `rg`",
+        "rg_count_sorted": "`rg -i -c` (OR, hit-count sorted)",
+        "rg_files_default": "`rg -i -l` (OR, default file list)",
+        "rg_literal": "`rg -F` (literal phrase)",
     }
-    for key, label in labels.items():
-        m = retrieval["methods"].get(key)
-        if not m:
+    slice_titles = {
+        "all_pages": "All Matching Project Pages",
+        "adr_and_caveats": "Specific ADR & Caveat Discovery (Excl. Hub Pages)",
+        "large_wikis_25p": "Larger Wikis (>= 25 Project Pages)",
+    }
+    for slice_key in ["all_pages", "adr_and_caveats", "large_wikis_25p"]:
+        sdata = slices.get(slice_key)
+        if not sdata:
             continue
-        lat = m["latency"]
-        print(
-            f"| {label} | {m['r1']:.2f} | {m['r3']:.2f} | {m['r5']:.2f} | {m['mrr']:.2f} | "
-            f"{lat['median_ms']:.1f} | {lat['p10_ms']:.1f}-{lat['p90_ms']:.1f} | "
-            f"{lat['p5_ms']:.1f}-{lat['p95_ms']:.1f} |"
-        )
+        n_slice = next(iter(sdata.values()))["n"]
+        print(f"## Retrieval: {slice_titles[slice_key]} (`n = {n_slice}`)\n")
+        print("| Method | R@1 | R@3 | R@5 | MRR | Median (P10-P90 / P5-P95 ms) |")
+        print("| :--- | :---: | :---: | :---: | :---: | :---: |")
+        for key, label in labels.items():
+            m = sdata.get(key)
+            if not m:
+                continue
+            lat = m["latency"]
+            print(
+                f"| {label} | {m['r1']:.2f} | {m['r3']:.2f} | {m['r5']:.2f} | {m['mrr']:.2f} | "
+                f"{lat['median_ms']:.1f} ({lat['p10_ms']:.1f}-{lat['p90_ms']:.1f} / {lat['p5_ms']:.1f}-{lat['p95_ms']:.1f}) |"
+            )
+        print()
     return 0
 
 
