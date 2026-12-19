@@ -1,3 +1,23 @@
+---
+type: "ADR"
+title: "ADR-0001: Zero-Dependency Containerized Cost Sentinel & Fernet In-Memory Key Containment"
+description: "Architecture decision to build a stdlib-only containerized HTTP reverse proxy with RAM-only Fernet key decryption and a fail-closed SQLite spend ledger."
+tags:
+  - "adr"
+  - "ai-sentinel"
+  - "security"
+  - "fernet"
+  - "sqlite"
+status: "stable"
+verified:
+  by: "ai-agent"
+  at: "2026-12-19T20:40:00Z"
+sources:
+  - resource: "src/ai_sentinel/crypto.py"
+  - resource: "src/ai_sentinel/ledger.py"
+  - resource: "src/ai_sentinel/server.py"
+---
+
 # ADR-0001: Zero-Dependency Containerized Cost Sentinel & Fernet In-Memory Key Containment
 
 ## Status
