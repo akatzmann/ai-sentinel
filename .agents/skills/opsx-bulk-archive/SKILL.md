@@ -7,11 +7,20 @@ description: >-
   OpenWiki (openwiki/), move changes to archive, and commit via git-commit. Use when the user
   invokes /opsx:bulk-archive, opsx-bulk-archive, openspec-bulk-archive, or wants to archive
   multiple completed changes.
-license: MIT
+license: Apache-2.0
 compatibility: Requires openspec, bd (Beads), openwiki, and git CLIs.
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+attribution: >-
+  Built on OpenSpec (https://github.com/Fission-AI/OpenSpec, MIT), extended by akatzmann for Beads issue hierarchies, Superpowers worktrees, and Ponytail gates.
+version: "1.0.0"
 ---
-
 # OpenSpec Bulk Archive + Beads Closure + OpenWiki Sync (`opsx-bulk-archive`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Architected by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)  
+> *Built on [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT), extended with Beads dispatch, Superpowers worktrees & Ponytail gates.*
+
 
 Finalizes multiple completed changes in a single cohesive batch across all Control-Plane pillars: **OpenSpec**, **Beads (`bd`)**, **OpenWiki (`openwiki/`)**, and **`git-commit`**.
 
@@ -197,6 +206,7 @@ Rather than performing N separate documentation passes, consolidate all updates 
 2. **Pass Consolidated Institutional Memory:** Hand over any architectural decisions across the batch to record as ADRs (`openwiki/adr/`), non-obvious caveats/invariants (`openwiki/caveats/`), or operational playbooks (`openwiki/runbooks/`).
 3. **Execute Single-Pass Update Protocol:** The `openwiki` skill applies the appropriate Multi-Archetype Quality Contract (Archetypes A, B, and C) across all touched domains, synchronizes `openwiki/quickstart.md` routing and directory `index.md` files in a single pass, and audits frontmatter and link integrity.
 4. **POSIX EOF Newline Hygiene:** Ensure all created ADRs (`openwiki/adr/`), caveats (`openwiki/caveats/`), and updated architecture files terminate with a single trailing newline (`\n`) to prevent IDE auto-formatters from creating dirty working tree diffs post-commit.
+5. **Post-Update Integrity Gate:** Run `python3 .agents/skills/openwiki/scripts/wiki_scout.py check --root openwiki --fail-on-stale` before Step 8 (`git-commit`) to confirm zero broken links, zero invalid frontmatter/sources, and zero unresolved stale pages across the consolidated OpenWiki update.
 
 ---
 

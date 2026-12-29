@@ -5,10 +5,19 @@ description: >-
   subtask (one entry of a topic's subtask queue) inside an isolated git worktree. Bypasses interactive brainstorming (already
   completed in OpenSpec) and maps out exact file paths, TDD test cases, and minimal code
   changes before execution.
-license: MIT
+license: Apache-2.0
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+attribution: >-
+  Adapted from Superpowers by Jesse Vincent (https://github.com/obra/superpowers, MIT), re-architected by akatzmann for Beads dispatch units, Ponytail decision gates, and isolated git worktrees.
+version: "1.1.0"
 ---
-
 # Superpowers: Autonomous Micro-Planning (`superpowers-writing-plans`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Architected by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)  
+> *Adapted from Jesse Vincent's [Superpowers](https://github.com/obra/superpowers) (MIT) with Ponytail gates & Beads dispatch.*
+
 
 Generates a concise, actionable **TDD Micro-Plan** for a **single Beads (`bd`) subtask** from the Execution Packet's subtask queue. Plan one subtask at a time, in queue order; never pre-implement later subtasks.
 
@@ -49,6 +58,11 @@ Before planning any new file, class, function, or dependency, evaluate the subta
 
 Structure the micro-plan into sequential **Red -> Green -> Refactor** steps (2â€“5 minutes each). If the subtask clearly needs more than one TDD cycle / one coherent commit, it is mis-sized: plan only the part matching its acceptance checks and report the remainder as a follow-up subtask for `opsx-apply`.
 
+Apply these mandatory planning rigor gates before finalizing the plan:
+- **Property / Invariant & Differential Checks:** Whenever implementing or modifying **parsers, serializers, state machines, codecs, or migrations**, require at least one **property/invariant test** (e.g., round-trip `decode(encode(x)) == x`, idempotence, valid state transitions) or **differential check** against a trusted oracle.
+- **No Flakiness Masking:** Explicitly forbid hiding timing or ordering flakiness behind `sleep` calls, arbitrary retry loops, or skipped/relaxed assertions. Plan deterministic synchronization, injected clocks/fixtures, and bounded explicit timeouts instead.
+- **Max-3 Retry Circuit Breaker:** Plan and enforce a strict maximum of **3** auto-fix/retry attempts for any failing test or verification cycle; if unresolved after 3 attempts, halt and escalate the failure trace and diagnosis to `opsx-apply` / the user.
+
 ```markdown
 ## Micro-Plan for Subtask `<SUBTASK_ID>`: <Title>
 
@@ -56,16 +70,17 @@ Structure the micro-plan into sequential **Red -> Green -> Refactor** steps (2â€
 - **Selected Rung:** Rung <N> (<justification>)
 - **Reused Code / Stdlib:** <existing files/functions reused>
 - **Protected Safety Checks:** <trust-boundary validation, error handling, edge cases>
+- **Invariant / Differential Check:** <required property/invariant or differential check if parser/serializer/state-machine/codec/migration; otherwise `N/A`>
 
 ### Files to Modify / Create
 - Modify: `path/to/existing.ext`
 - Test: `tests/path/to/test_existing.ext`
 
 ### TDD Steps
-1. **RED:** Write failing test `<test_name>` in `tests/path/to/test_existing.ext` covering `<scenario>`.
+1. **RED:** Write failing test `<test_name>` in `tests/path/to/test_existing.ext` covering `<scenario>` (plus property/invariant or differential check when applicable; zero `sleep`/retry/skip flakiness masking).
 2. **VERIFY RED:** Run `<test_command>` and confirm it fails for the expected reason.
 3. **GREEN:** Implement minimal code in `path/to/existing.ext` (following Ponytail Rung <N>).
-4. **VERIFY GREEN:** Run `<test_command>` and confirm all tests pass.
+4. **VERIFY GREEN:** Run `<test_command>` and confirm all tests pass (circuit breaker: max 3 auto-fix/retry attempts before halting and escalating to the user).
 5. **REFACTOR:** Clean up duplication while keeping tests green.
 6. **COMMIT:** Invoke `git-commit` skill inside the worktree (one commit for this subtask, referencing `[<SUBTASK_ID>]`).
 ```

@@ -5,11 +5,20 @@ description: >-
   Beads (bd) topic and subtask completion, Ponytail minimalism principles, and OpenWiki documentation
   requirements before archiving. Use when the user invokes /opsx:verify, opsx-verify, or
   wants to validate an implementation.
-license: MIT
+license: Apache-2.0
 compatibility: Requires openspec and bd (Beads) CLIs.
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+attribution: >-
+  Built on OpenSpec (https://github.com/Fission-AI/OpenSpec, MIT), extended by akatzmann for Beads issue hierarchies, Superpowers worktrees, and Ponytail gates.
+version: "1.1.0"
 ---
-
 # OpenSpec Verify (`opsx-verify`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Architected by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)  
+> *Built on [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT), extended with Beads dispatch, Superpowers worktrees & Ponytail gates.*
+
 
 Validates an implemented OpenSpec change across **four dimensions**:
 1. **Completeness** (Beads `bd` graph & OpenSpec requirements)
@@ -48,10 +57,15 @@ Validates an implemented OpenSpec change across **four dimensions**:
 
 ### 2. Correctness (Scenarios & Tests)
 - For every `#### Scenario:` in the delta specs, verify that code handles the condition and automated tests cover it.
-- Run the relevant test suite to confirm all tests pass.
+- Run the relevant unit/module test suite to confirm all tests pass.
+- **E2E Verification Gate (Repo-Local `verify` Skill/Workflow):** Check if a repo-local `verify` skill or workflow exists in the workspace (e.g., `.agents/skills/verify/SKILL.md`, `.agents/workflows/verify*`, or project-local verify target); when present, run it as an end-to-end verification gate before passing Correctness (flag failures as **CRITICAL**).
+- **Invariant & Anti-Flakiness Check:** Confirm that changes to parsers, serializers, state machines, codecs, or migrations include at least one property/invariant test or differential check, and verify tests do not mask flakiness with `sleep`, arbitrary retries, or skipped assertions.
 
 ### 3. Coherence & Ponytail Audit
-- **Design & OpenWiki ADR Adherence:** Verify the implementation follows `design.md` and respects existing ADRs/caveats in `openwiki/`.
+- **Diff-Triggered `REVIEW.md` & Caveats Audit:** Inspect the implementation diff against the base branch (`git diff <base>...HEAD`, or the change's commits) to determine all touched modules and subsystems:
+  - **`REVIEW.md` Rubrics:** If `REVIEW.md` exists in the repository (preferring base-branch `HEAD`/`main` rubrics), audit the diff against every applicable rule.
+  - **OpenWiki Caveats (`openwiki/caveats/`):** Consult `openwiki/caveats/index.md` and relevant caveat notes under `openwiki/caveats/` for the touched subsystems to confirm known invariants and gotchas (e.g., auth boundaries, schema invariants, subprocess timeouts, resource cleanup) are preserved.
+- **Design & OpenWiki ADR Adherence:** Verify the implementation follows `design.md` and respects existing ADRs in `openwiki/`.
 - **Ponytail 7-Step Ladder Audit:** Inspect the implementation diff against the Ponytail rules (`AGENTS.md`):
   - Were any unnecessary dependencies added (Rung 5 violation)?
   - Were speculative abstractions or dead helpers introduced (Rung 1/2/6 violation)?
@@ -60,7 +74,7 @@ Validates an implemented OpenSpec change across **four dimensions**:
 ### 4. OpenWiki Encyclopedic Completeness & Primary-Source Fidelity Check
 - Check Epic notes (`bd show "<EPIC_ID>"`), primary repository sources (notes, data, research, code), and implementation diffs to verify what is in — or must be written to — **OpenWiki (`openwiki/`)**:
   - **Primary-Source Fidelity:** Are all domain concepts, research notes, events, entities, quantitative metrics, and ideas/theses accurately synthesized without speaker/author attribution inversions or lossy omissions?
-  - **OKF v0.2 & Claims Integrity:** Do all concept pages have double-quoted YAML frontmatter (`type`, `title`, `description`, `tags`), zero `openwiki_generated: true` fallback flags (`grep -rn "openwiki_generated" openwiki/`), and zero broken relative `.md` links?
+  - **OKF v0.2 & Claims Integrity (Deterministic Gate):** Run `python3 .agents/skills/openwiki/scripts/wiki_scout.py check --root openwiki` (non-zero exit on broken relative `.md` links, malformed YAML frontmatter, invalid `status`, missing local `sources:`, or `openwiki_generated: true` fallbacks; optionally add `--fail-on-stale` or `--strict`). Flag structural errors as **CRITICAL** and unexpected stale pages as **WARNING**.
   - **System & Institutional Memory (When Applicable):** Are new or updated architecture pages, decisions (ADRs), caveats/gotchas, or runbooks identified for sync during `opsx-archive` / `opsx-bulk-archive`? (Non-code projects should verify relevant domain sections instead.)
 
 ---
@@ -73,8 +87,8 @@ Validates an implemented OpenSpec change across **four dimensions**:
 | Dimension | Status | Summary |
 | :--- | :--- | :--- |
 | **Completeness (Beads & Specs)** | PASS / FAIL | X/Y topics and A/B subtasks closed, N/N requirements implemented |
-| **Correctness (Tests & Scenarios)** | PASS / FAIL | M/N scenarios tested, test suite green |
-| **Coherence & Ponytail Audit** | PASS / WARN | Design followed, Ponytail ladder respected |
+| **Correctness (Tests & Scenarios)** | PASS / FAIL | M/N scenarios tested, test suite & repo-local verify gate green |
+| **Coherence & Ponytail Audit** | PASS / WARN | Design, REVIEW.md, openwiki/caveats/, and Ponytail ladder respected |
 | **OpenWiki Sync Items** | READY | <List ADRs, caveats, or module docs to update on archive> |
 
 ### Issues by Priority
@@ -84,4 +98,3 @@ Validates an implemented OpenSpec change across **four dimensions**:
 ```
 
 If CRITICAL issues exist, offer to create/reopen the necessary **Beads (`bd`)** issues and re-run `opsx-apply`. Otherwise, prompt the user to proceed with **`opsx-archive`** (or **`opsx-bulk-archive`** if archiving multiple completed changes).
-

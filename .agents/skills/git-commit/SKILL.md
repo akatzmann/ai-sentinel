@@ -1,10 +1,18 @@
 ---
 name: git-commit
 description: Automate creating a git commit by analyzing `git status` and detailed diffs, clustering changes thematically, and generating a descriptive commit message. Prompts user for confirmation if needed.
-license: MIT
+license: Apache-2.0
 compatibility: Requires git CLI.
 tags: [git, workflow]
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+version: "1.1.0"
 ---
+# Git Commit: Atomic & PII-Gated Commits (`git-commit`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Authored by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
+
 
 ## Overview
 Automates the process of creating a git commit:
@@ -76,6 +84,23 @@ Automates the process of creating a git commit:
          - ...
        ```
    - Ensure the message follows conventional‑commit style if possible.
+   - **Optional `Verified:` Body Trailer:** Below the `[AI]` header and change summary body, you may append a lightweight trailer recording the verification scope actually executed:
+     ```text
+     Verified: <e2e+unit | unit | none>
+     ```
+     - Use `e2e+unit` when both end-to-end/repo-local verify checks and unit tests passed, `unit` when unit/targeted tests passed, or `none` for docs/metadata-only commits where no executable suite applies (omit if untracked).
+     - Keep the trailer strictly limited to that status token — Step 4's absolute-path, secret, and PII gates apply equally to the commit title, body, and `Verified:` trailer.
+     - Example with trailer:
+       ```text
+       [AI] feat(auth): validate token expiry before refresh [bd-123.1]
+
+       * auth:
+         - src/auth.py: reject expired refresh tokens
+       * tests:
+         - tests/test_auth.py: add expiry boundary test
+
+       Verified: unit
+       ```
 7. **User Confirmation**
    - If `autoConfirm` is false or the commit message or file list is unclear, present the generated message and the list of files to be committed.
    - Ask: "Proceed with this commit? (yes/no)".
@@ -91,8 +116,10 @@ Automates the process of creating a git commit:
    ```bash
    git add <file1> <file2> ...
    ```
-9. **Create Commit**
-   Use a multi-line commit by piping the message to `git commit`.
+9. **Create Commit (with Author Attribution & Worktree/Nested-Repo Selection)**
+   - When committing changes inside a git worktree or nested repository (e.g., via `workdir`), run `git -C <workdir>` against that target repository.
+   - Preserve author attribution (`GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` or `--author="$GIT_AUTHOR_NAME <$GIT_AUTHOR_EMAIL>"`) whenever set in the environment.
+   - Use a multi-line commit by piping the message to `git commit`:
    ```bash
    git commit -F- <<EOF
    <generated-message>
@@ -108,17 +135,3 @@ Automates the process of creating a git commit:
 - If the number of changed files exceeds 20, require explicit confirmation regardless of `autoConfirm`.
 - Validate that the generated commit message is non‑empty before committing.
 - Preserve existing line endings and file permissions when staging.
-
-## Usage Example
-```bash
-# Commit all changes with automatically generated message
-git-commit
-
-# Commit only specific files with a custom message
-git-commit --files src/main.js docs/readme.md --message "fix: correct typo in README"
-
-# Derive the arguments yourself (implies auto-confirm=false)
-git-commit Commit all changes related to the new caching strategy
-```
-
-**Note**: This skill is designed to be invoked from the command line or as part of a larger automation pipeline.

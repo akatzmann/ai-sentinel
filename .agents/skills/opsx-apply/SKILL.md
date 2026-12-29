@@ -6,11 +6,20 @@ description: >-
   isolated git-worktree TDD implementation and git-commit persistence, and updating Beads
   and tasks.md state in the Control Plane. Use when the user invokes /opsx:apply,
   opsx-apply, or asks to implement an OpenSpec change.
-license: MIT
+license: Apache-2.0
 compatibility: Requires openspec, bd (Beads), and git CLIs.
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+attribution: >-
+  Built on OpenSpec (https://github.com/Fission-AI/OpenSpec, MIT), extended by akatzmann for Beads issue hierarchies, Superpowers worktrees, and Ponytail gates.
+version: "1.0.0"
 ---
-
 # OpenSpec Apply — Beads-to-Superpowers Dispatcher (`opsx-apply`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Architected by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)  
+> *Built on [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT), extended with Beads dispatch, Superpowers worktrees & Ponytail gates.*
+
 
 `opsx-apply` operates in the **Control Plane (Main Workspace)**. It **never** writes production code directly in the main checkout. Instead, it iterates over ready **Beads (`bd`)** topics and hands each one (with its subtask queue) to **Superpowers** for isolated git-worktree execution.
 

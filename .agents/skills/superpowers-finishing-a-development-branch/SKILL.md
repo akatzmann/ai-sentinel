@@ -5,11 +5,20 @@ description: >-
   pass, confirm all non-trivial changes were committed via the git-commit skill, integrate
   the worktree branch back into the main branch, clean up the worktree, and return the
   completion report to opsx-apply.
-license: MIT
+license: Apache-2.0
 compatibility: Requires git CLI.
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+attribution: >-
+  Adapted from Superpowers by Jesse Vincent (https://github.com/obra/superpowers, MIT), re-architected by akatzmann for Beads dispatch units, Ponytail decision gates, and isolated git worktrees.
+version: "1.0.0"
 ---
-
 # Superpowers: Finishing a Development Branch (`superpowers-finishing-a-development-branch`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Architected by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)  
+> *Adapted from Jesse Vincent's [Superpowers](https://github.com/obra/superpowers) (MIT) with Ponytail gates & Beads dispatch.*
+
 
 Completes the isolated git-worktree lifecycle for a **Beads (`bd`)** dispatch unit and hands control back to `opsx-apply` in the main workspace.
 

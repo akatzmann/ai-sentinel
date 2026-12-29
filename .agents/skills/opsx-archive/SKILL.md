@@ -6,11 +6,20 @@ description: >-
   project knowledge and institutional memory, move the change to archive, and commit via
   git-commit. Use when the user invokes /opsx:archive, opsx-archive, or wants to archive
   a finished change.
-license: MIT
+license: Apache-2.0
 compatibility: Requires openspec, bd (Beads), openwiki, and git CLIs.
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+attribution: >-
+  Built on OpenSpec (https://github.com/Fission-AI/OpenSpec, MIT), extended by akatzmann for Beads issue hierarchies, Superpowers worktrees, and Ponytail gates.
+version: "1.0.0"
 ---
-
 # OpenSpec Archive + Beads Closure + OpenWiki Sync (`opsx-archive`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Architected by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)  
+> *Built on [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT), extended with Beads dispatch, Superpowers worktrees & Ponytail gates.*
+
 
 Finalizes a completed change across all Control-Plane pillars: **OpenSpec**, **Beads (`bd`)**, **OpenWiki (`openwiki/`)**, and **`git-commit`**.
 
@@ -69,6 +78,7 @@ Invoke the **[`openwiki`](../openwiki/SKILL.md)** skill in **Mode B (Update Prot
 2. **Pass Discovered Institutional Memory:** Hand over any architectural decisions to record as ADRs (`openwiki/adr/`), non-obvious gotchas or invariants (`openwiki/caveats/`), or operational playbooks (`openwiki/runbooks/`).
 3. **Execute Update Protocol:** The `openwiki` skill applies the appropriate Multi-Archetype Quality Contract (Archetype A for code/systems, Archetype B for research/domain, Archetype C for theses), synchronizes `openwiki/quickstart.md` routing and directory `index.md` files, and audits frontmatter and link integrity.
 4. **POSIX EOF Newline Hygiene:** Ensure all created ADRs (`openwiki/adr/`), caveats (`openwiki/caveats/`), and updated architecture files terminate with a single trailing newline (`\n`) to prevent IDE auto-formatters from creating dirty working tree diffs post-commit.
+5. **Post-Update Integrity Gate:** Run `python3 .agents/skills/openwiki/scripts/wiki_scout.py check --root openwiki --fail-on-stale` before Step 5 (`git-commit`) to confirm zero broken links, zero invalid frontmatter/sources, and zero unresolved stale pages after the OpenWiki update.
 
 ---
 

@@ -1,12 +1,20 @@
 ---
 name: git-release
 description: Automate creating a GitHub release using the `gh` CLI. Supports custom versions or auto-suggesting the next semantic version, auto-generating release notes, and always prompts for user confirmation before submitting.
-license: MIT
+license: Apache-2.0
 compatibility: Requires git CLI and GitHub CLI (gh) authenticated.
 tags: [git, github, workflow, release]
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+version: "1.0.0"
 ---
+# Git Release: Automated Semantic Releases (`git-release`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Authored by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)
 
 ## Overview
+
 Automates the process of publishing a GitHub release for the repository using the `gh` command-line tool. It calculates the next release version (if not provided), automatically generates high-quality release notes from the commit logs, and strictly enforces user confirmation before publishing.
 
 ## Input Parameters
@@ -87,16 +95,3 @@ Automates the process of publishing a GitHub release for the repository using th
   ```bash
   git ls-remote --tags origin refs/tags/<version>
   ```
-
-## Usage Examples
-
-```bash
-# Create a release, auto-suggesting the version and generating notes
-git-release
-
-# Create a specific version with a custom title
-git-release --version v1.3.0 --title "v1.3.0: High Performance Routing"
-
-# Create a draft pre-release
-git-release --prerelease --draft
-```

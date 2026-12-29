@@ -4,11 +4,20 @@ description: >-
   Create and verify an isolated git worktree for implementing a single Beads (bd) dispatch
   unit (a topic with its subtask queue, or a standalone leaf task) handed over by opsx-apply. Ensures clean workspace isolation, gitignore safety, and a
   passing test baseline before micro-planning and TDD begin.
-license: MIT
+license: Apache-2.0
 compatibility: Requires git CLI.
+author: akatzmann (https://github.com/akatzmann)
+homepage: https://github.com/akatzmann/six-pillars
+attribution: >-
+  Adapted from Superpowers by Jesse Vincent (https://github.com/obra/superpowers, MIT), re-architected by akatzmann for Beads dispatch units, Ponytail decision gates, and isolated git worktrees.
+version: "1.0.0"
 ---
-
 # Superpowers: Using Git Worktrees (`superpowers-using-git-worktrees`)
+
+> **[Six Pillars: Agentic Engineering Suite](https://github.com/akatzmann/six-pillars)**  
+> Architected by [@akatzmann](https://github.com/akatzmann) | Licensed under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)  
+> *Adapted from Jesse Vincent's [Superpowers](https://github.com/obra/superpowers) (MIT) with Ponytail gates & Beads dispatch.*
+
 
 Creates an isolated **Execution Sandbox** (git worktree) for a single **Beads (`bd`)** dispatch unit (a topic `feature` Bead with its subtask queue, or a standalone leaf task) handed over by `opsx-apply`, keeping the main repository's Control Plane (`openspec/`, `.beads/`, `openwiki/`) untouched during code implementation.
 
