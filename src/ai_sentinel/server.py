@@ -10,7 +10,7 @@ import urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Optional, Dict, Any, List, Tuple
 from ai_sentinel import __version__
-from ai_sentinel.crypto import UpstreamConfig
+from ai_sentinel.crypto import UpstreamConfig, UpstreamRouter
 from ai_sentinel.openapi import build_openapi_spec, build_root_index, render_docs_html
 
 DEFAULT_EMBEDDING_DIMS: Dict[str, int] = {
@@ -18,6 +18,18 @@ DEFAULT_EMBEDDING_DIMS: Dict[str, int] = {
     "text-embedding-3-small": 1536,
     "text-embedding-ada-002": 1536,
 }
+
+AUDIO_FORMAT_CONTENT_TYPES: Dict[str, str] = {
+    "mp3": "audio/mpeg",
+    "opus": "audio/opus",
+    "aac": "audio/aac",
+    "flac": "audio/flac",
+    "wav": "audio/wav",
+    "pcm": "audio/pcm",
+}
+
+# Valid minimal silent MPEG-1 Layer 3 audio (~210ms) for zero-cost mock TTS responses.
+_MOCK_SILENT_MP3 = (b"\xff\xfb\x90\x64" + (b"\x00" * 413)) * 8
 
 
 def build_upstream_target(
@@ -105,6 +117,26 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def send_binary_response(
+        self,
+        status_code: int,
+        payload: bytes,
+        content_type: str = "audio/mpeg",
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Helper to send a binary response (e.g., audio/mpeg) with CORS headers."""
+        self.send_response(status_code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, api-key, X-Mock-Mode")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(payload)
+
     def send_html_response(self, status_code: int, html: str) -> None:
         """Helper to send an HTML response with security headers."""
         payload = html.encode("utf-8")
@@ -113,6 +145,26 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def send_binary_response(
+        self,
+        status_code: int,
+        payload: bytes,
+        content_type: str = "audio/mpeg",
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Helper to send a binary response (e.g., audio/mpeg) with CORS headers."""
+        self.send_response(status_code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, api-key, X-Mock-Mode")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -167,7 +219,9 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
                 "default_embedding_model": self.server.upstream_config.default_embedding_model,
                 "multi_tenant": self.server.multi_tenant,
                 "default_mock": self.server.default_mock,
-                "has_key": bool(self.server.upstream_config.api_key),
+                "has_key": self.server.upstream_router.has_any_live_key(),
+                "route_count": len(self.server.upstream_router.rules),
+                "routes": self.server.upstream_router.route_patterns(),
                 "timestamp": int(time.time())
             })
             return
@@ -203,13 +257,22 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         if path == "/v1/models":
             seen: set[str] = set()
             model_entries: List[Dict[str, str]] = []
+            routed_exact = [
+                (pat, "sentinel-route")
+                for pat in self.server.upstream_router.route_patterns()
+                if pat and "*" not in pat and "?" not in pat
+            ]
             for mid, owner in [
                 (self.server.upstream_config.default_model, "sentinel"),
                 (self.server.upstream_config.default_embedding_model, "sentinel"),
+                *routed_exact,
                 ("gpt-4o-mini", "system"),
                 ("gpt-4o", "system"),
                 ("text-embedding-3-large", "system"),
                 ("text-embedding-3-small", "system"),
+                ("gpt-4o-mini-tts", "system"),
+                ("tts-hd", "system"),
+                ("tts", "system"),
             ]:
                 if mid and mid not in seen:
                     seen.add(mid)
@@ -229,6 +292,7 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         # Match OpenAI, HuggingFace, or Azure format
         azure_chat_match = re.match(r"^/openai/deployments/([^/]+)/chat/completions$", path)
         azure_embed_match = re.match(r"^/openai/deployments/([^/]+)/embeddings$", path)
+        azure_audio_match = re.match(r"^/openai/deployments/([^/]+)/audio/speech$", path)
         is_chat = (
             path == "/v1/chat/completions"
             or path == "/hf/v1/chat/completions"
@@ -239,8 +303,12 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             or path == "/hf/v1/embeddings"
             or bool(azure_embed_match)
         )
+        is_audio_speech = (
+            path == "/v1/audio/speech"
+            or bool(azure_audio_match)
+        )
 
-        if not is_chat and not is_embeddings:
+        if not is_chat and not is_embeddings and not is_audio_speech:
             self.send_json_response(404, {"error": {"message": f"Endpoint {path} not found"}})
             return
 
@@ -286,6 +354,14 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             self._handle_embeddings_request(body, model, is_mock, token_record=token_record)
             return
 
+        if is_audio_speech:
+            if azure_audio_match and "model" not in body:
+                body["model"] = azure_audio_match.group(1)
+            model = body.get("model") or "gpt-4o-mini-tts"
+            body["model"] = model
+            self._handle_audio_speech_request(body, model, is_mock, token_record=token_record)
+            return
+
         # Extract model from path if Azure deployment
         if azure_chat_match and "model" not in body:
             body["model"] = azure_chat_match.group(1)
@@ -305,7 +381,8 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             })
             return
 
-        if is_mock or not self.server.upstream_config.api_key:
+        route_cfg, _ = self.server.resolve_upstream(model)
+        if is_mock or not route_cfg.api_key:
             self.handle_mock_completion(body, is_stream, token_record=token_record)
             return
 
@@ -346,11 +423,139 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
             })
             return
 
-        if is_mock or not self.server.upstream_config.api_key:
+        route_cfg, _ = self.server.resolve_upstream(model)
+        if is_mock or not route_cfg.api_key:
             self.handle_mock_embeddings(body, model, inputs, token_record=token_record)
             return
 
         self.handle_upstream_embeddings(body, model, token_record=token_record)
+
+    def _handle_audio_speech_request(
+        self,
+        body: Dict[str, Any],
+        model: str,
+        is_mock: bool,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        raw_input = body.get("input")
+        if not isinstance(raw_input, str) or not raw_input.strip():
+            self.send_json_response(400, {
+                "error": {"message": "Field 'input' must be a non-empty string."}
+            })
+            return
+
+        allowed, reason = self.server.check_budget_allowance(model, token_record=token_record)
+        if not allowed:
+            self.send_json_response(429, {
+                "error": {
+                    "message": f"Rate limit or budget ceiling exceeded: {reason}",
+                    "type": "budget_exceeded_error",
+                    "code": "budget_limit",
+                }
+            })
+            return
+
+        route_cfg, deployment_model = self.server.resolve_upstream(model)
+        if is_mock or not route_cfg.api_key:
+            self.handle_mock_audio_speech(body, model, raw_input, token_record=token_record)
+            return
+
+        self.handle_upstream_audio_speech(
+            body, model, raw_input, route_cfg, deployment_model, token_record=token_record
+        )
+
+    def _record_audio_speech_usage(
+        self,
+        model: str,
+        input_text: str,
+        instructions: str,
+        audio_bytes_len: int,
+        *,
+        is_mock: bool,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        norm = model.strip().lower()
+        if norm.startswith("tts"):
+            # Character-priced legacy TTS models ($15/$30 per 1M input characters)
+            prompt_units = max(1, len(input_text))
+            completion_units = 0
+        else:
+            # Token-priced gpt-4o-mini-tts ($0.60/1M text input tokens + $12/1M audio output tokens)
+            prompt_units = max(1, (len(input_text) + len(instructions)) // 4)
+            completion_units = max(25, int((audio_bytes_len / 16000.0) * 25.0))
+        self.server.record_transaction(
+            model=model,
+            prompt_tokens=prompt_units,
+            completion_tokens=completion_units,
+            is_mock=is_mock,
+            token_record=token_record,
+        )
+
+    def handle_mock_audio_speech(
+        self,
+        body: Dict[str, Any],
+        model: str,
+        input_text: str,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Returns valid silent MP3 audio at $0.00 spend for development and CI tests."""
+        instructions = str(body.get("instructions") or "")
+        self._record_audio_speech_usage(
+            model,
+            input_text,
+            instructions,
+            len(_MOCK_SILENT_MP3),
+            is_mock=True,
+            token_record=token_record,
+        )
+        self.send_binary_response(200, _MOCK_SILENT_MP3, content_type="audio/mpeg")
+
+    def handle_upstream_audio_speech(
+        self,
+        body: Dict[str, Any],
+        model: str,
+        input_text: str,
+        route_cfg: UpstreamConfig,
+        deployment_model: str,
+        token_record: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Forwards audio/speech request to the routed upstream and returns binary audio."""
+        outbound = dict(body)
+        outbound.setdefault("voice", "alloy")
+        fmt = str(outbound.get("response_format") or "mp3").strip().lower()
+        outbound["model"] = deployment_model
+
+        url, headers = build_upstream_target(route_cfg, deployment_model, endpoint_kind="audio/speech")
+        req = urllib.request.Request(
+            url=url,
+            data=json.dumps(outbound).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                status = resp.status
+                audio_bytes = resp.read()
+                resp_ct = resp.headers.get("Content-Type") or AUDIO_FORMAT_CONTENT_TYPES.get(fmt, "audio/mpeg")
+                instructions = str(body.get("instructions") or "")
+                self._record_audio_speech_usage(
+                    model,
+                    input_text,
+                    instructions,
+                    len(audio_bytes),
+                    is_mock=False,
+                    token_record=token_record,
+                )
+                self.send_binary_response(status, audio_bytes, content_type=resp_ct)
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            try:
+                err_data = json.loads(err_body)
+            except Exception:
+                err_data = {"error": {"message": err_body, "status": e.code}}
+            self.send_json_response(e.code, err_data)
+        except Exception as e:
+            self.send_json_response(502, {"error": {"message": f"Upstream audio speech dispatch failure: {e}"}})
 
     def handle_mock_embeddings(
         self,
@@ -400,10 +605,13 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         token_record: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Dispatches an embeddings request upstream and records token usage."""
-        url, headers = build_upstream_target(self.server.upstream_config, model, endpoint_kind="embeddings")
+        route_cfg, deployment_model = self.server.resolve_upstream(model)
+        outbound = dict(body)
+        outbound["model"] = deployment_model
+        url, headers = build_upstream_target(route_cfg, deployment_model, endpoint_kind="embeddings")
         req = urllib.request.Request(
             url=url,
-            data=json.dumps(body).encode("utf-8"),
+            data=json.dumps(outbound).encode("utf-8"),
             headers=headers,
             method="POST",
         )
@@ -524,15 +732,17 @@ class SentinelRequestHandler(BaseHTTPRequestHandler):
         token_record: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Dispatches request upstream to Azure OpenAI, OpenAI, or Hugging Face."""
-        config = self.server.upstream_config
-        model = body.get("model", config.default_model)
+        model = body.get("model", self.server.upstream_config.default_model)
+        route_cfg, deployment_model = self.server.resolve_upstream(model)
+        outbound = dict(body)
+        outbound["model"] = deployment_model
 
         # Build Upstream URL and Headers
-        url, headers = build_upstream_target(config, model, endpoint_kind="chat/completions")
+        url, headers = build_upstream_target(route_cfg, deployment_model, endpoint_kind="chat/completions")
 
         req = urllib.request.Request(
             url=url,
-            data=json.dumps(body).encode('utf-8'),
+            data=json.dumps(outbound).encode('utf-8'),
             headers=headers,
             method="POST"
         )
@@ -601,9 +811,11 @@ class SentinelServer(ThreadingHTTPServer):
         default_mock: bool = False,
         multi_tenant: Optional[bool] = None,
         allow_unauth_mock: Optional[bool] = None,
+        upstream_router: Optional[UpstreamRouter] = None,
     ):
         super().__init__(server_address, SentinelRequestHandler)
         self.upstream_config = upstream_config
+        self.upstream_router = upstream_router or UpstreamRouter(default_config=upstream_config)
         self.ledger = ledger
         self.default_mock = default_mock
         self.allow_unauth_mock = bool(default_mock) if allow_unauth_mock is None else bool(allow_unauth_mock)
@@ -611,6 +823,10 @@ class SentinelServer(ThreadingHTTPServer):
             self.multi_tenant = bool(getattr(ledger, "multi_tenant", False))
         else:
             self.multi_tenant = bool(multi_tenant)
+
+    def resolve_upstream(self, model: str) -> Tuple[UpstreamConfig, str]:
+        """Resolves the target upstream config and deployment name for a model."""
+        return self.upstream_router.resolve(model)
 
     def authenticate_client_token(self, raw_token: Optional[str]) -> Optional[Dict[str, Any]]:
         """Validates a client token against the ledger."""
@@ -669,6 +885,7 @@ def create_server(
     default_mock: bool = False,
     multi_tenant: Optional[bool] = None,
     allow_unauth_mock: Optional[bool] = None,
+    upstream_router: Optional[UpstreamRouter] = None,
 ) -> SentinelServer:
     """Factory creating and configuring the SentinelServer."""
     cfg = upstream_config or UpstreamConfig(api_key="", endpoint="", provider="azure")
@@ -679,4 +896,5 @@ def create_server(
         default_mock,
         multi_tenant=multi_tenant,
         allow_unauth_mock=allow_unauth_mock,
+        upstream_router=upstream_router,
     )

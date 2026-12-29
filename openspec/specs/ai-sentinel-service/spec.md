@@ -90,7 +90,7 @@ The system SHALL expose `POST /v1/embeddings`, `POST /hf/v1/embeddings`, and `PO
 - **THEN** decryption succeeds identically without raising `ValueError`
 
 ### Requirement: Container Lifecycle Start Script CLI
-The repository SHALL provide an executable `start.sh` script supporting `start`, `stop`, `replace`, `build`, `status`, `logs`, `token`, and `help` subcommands with `--daemon`/`--foreground`, `--build`, `--mock`, `--dry-run`, `--multi-tenant`, `--max-daily-budget`, `--max-session-budget`, and runtime budget/model/key-file flags across Podman and Docker, defaulting `DEFAULT_MODEL` to `gpt-4o-mini` and forwarding `UPSTREAM_API_KEY` and `SENTINEL_FERNET_KEY` by variable name (never leaking values into argv).
+The repository SHALL provide an executable `start.sh` script supporting `start`, `stop`, `replace`, `build`, `status`, `logs`, `token`, and `help` subcommands with `--daemon`/`--foreground`, `--build`, `--mock`, `--dry-run`, `--multi-tenant`, `--max-daily-budget`, `--max-session-budget`, and runtime budget/model/key-file flags across Podman and Docker, defaulting `DEFAULT_MODEL` to `gpt-4o-mini` and forwarding `UPSTREAM_API_KEY`, `SENTINEL_FERNET_KEY`, and `SENTINEL_MODEL_PRICING_JSON` by variable name (never leaking values into argv).
 
 #### Scenario: Help output documents subcommands and flags
 - **WHEN** `./start.sh help` or `./start.sh --help` is invoked
@@ -191,3 +191,17 @@ The system SHALL provide a zero-HTTP-surface token management CLI (`python3 -m a
 #### Scenario: Revoke token preserves historical audit records
 - **WHEN** `token revoke <label>` is executed
 - **THEN** the token SHALL be marked `enabled = 0` so subsequent requests immediately fail with HTTP `401` while existing rows in `transactions` retain their `token_id` attribution
+
+### Requirement: Ordered First-Match Multi-Endpoint Upstream Routing
+The proxy SHALL support optional named `upstreams` and ordered, top-to-bottom first-match-wins `routes` (`fnmatch` glob patterns including catch-all `*`) configured via `SENTINEL_ROUTES_FILE` or `SENTINEL_ROUTES_JSON`, with the existing `.env` upstream registered automatically as the built-in `default` upstream. `start.sh` SHALL auto-mount each referenced `.enc` `key_file` read-only into the container without mounting `$HOME`, and endpoints/keys SHALL never appear in `/health`, `/openapi.json`, `/docs`, or `--dry-run`.
+
+#### Scenario: Evaluating first-match-wins rules with catch-all default and auto-mounted Fernet keys
+- **WHEN** `routes` lists `{"match": "gpt-4o-mini-tts", "upstream": "azure-tts"}` before `{"match": "*", "upstream": "default"}`
+- **THEN** `gpt-4o-mini-tts` dispatches to `azure-tts` with its own endpoint, `api_version`, and Fernet-decrypted key, `tts-hd` and chat models match `*` and dispatch to `default`, earlier rules always win over later rules, and `GET /health` exposes only `route_count` and pattern names without leaking URLs or keys
+
+### Requirement: OpenAI and Azure Compatible Audio Speech Proxy with Budget Accounting
+The proxy SHALL expose `POST /v1/audio/speech` and `POST /openai/deployments/{deployment}/audio/speech` under the existing multi-tenant auth, RPM limiter, and three-gate budget enforcement. Live requests SHALL forward `model`, `input`, `voice`, `instructions`, `response_format`, and `speed` to the resolved upstream target, return binary audio (`audio/mpeg` by default), and record spend in `CostLedger` using built-in TTS pricing (`gpt-4o-mini-tts`, `tts`/`tts-1`, `tts-hd`/`tts-1-hd`). Mock requests SHALL return valid silent MP3 audio at `$0.00` spend.
+
+#### Scenario: Proxying live and mock audio speech requests with spend recording
+- **WHEN** an authorized client sends `POST /v1/audio/speech` for `gpt-4o-mini-tts` or `tts-hd`
+- **THEN** mock mode returns valid `audio/mpeg` bytes at `$0.00` spend, live mode forwards the payload to the routed upstream and returns binary audio while recording non-zero USD spend in `/budget`, and requests exceeding budget or missing valid tokens under multi-tenant mode fail closed with `429` or `401`

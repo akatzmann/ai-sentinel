@@ -10,11 +10,19 @@ import sqlite3
 import threading
 from typing import Dict, Any, List, Optional, Tuple
 
-# Default pricing per million tokens in USD (OpenAI / Azure Global Standard)
+# Default pricing per million tokens in USD (OpenAI / Azure Global Standard, <272k context)
 MODEL_PRICING: Dict[str, Dict[str, float]] = {
     # GPT-6 family
+    "gpt-6.2-sol": {"prompt": 2.00, "cached_prompt": 0.10, "completion": 10.00},
     "gpt-6.1-sol": {"prompt": 2.00, "cached_prompt": 0.10, "completion": 10.00},
+    "gpt-6.1-terra": {"prompt": 1.00, "cached_prompt": 0.05, "completion": 5.00},
     "gpt-6.1": {"prompt": 2.00, "cached_prompt": 0.10, "completion": 10.00},
+    "gpt-6-luna": {"prompt": 0.10, "cached_prompt": 0.01, "completion": 0.50},
+    # GPT-5.6 family (post-promo Global Standard rates)
+    "gpt-5.6-sol": {"prompt": 5.00, "cached_prompt": 0.50, "completion": 30.00},
+    "gpt-5.6-terra": {"prompt": 2.00, "cached_prompt": 0.20, "completion": 12.00},
+    "gpt-5.6-luna": {"prompt": 0.20, "cached_prompt": 0.02, "completion": 1.20},
+    "gpt-5.6": {"prompt": 5.00, "cached_prompt": 0.50, "completion": 30.00},
     # GPT-5.4 family
     "gpt-5.4": {"prompt": 2.50, "cached_prompt": 0.25, "completion": 15.00},
     "gpt-5.4-mini": {"prompt": 0.75, "cached_prompt": 0.075, "completion": 4.50},
@@ -37,8 +45,16 @@ MODEL_PRICING: Dict[str, Dict[str, float]] = {
     "text-embedding-3-large": {"prompt": 0.13, "cached_prompt": 0.13, "completion": 0.0},
     "text-embedding-3-small": {"prompt": 0.02, "cached_prompt": 0.02, "completion": 0.0},
     "text-embedding-ada-002": {"prompt": 0.10, "cached_prompt": 0.10, "completion": 0.0},
+    # Text-to-Speech (OpenAI / Azure Global Standard)
+    # gpt-4o-mini-tts: $0.60/1M input text tokens + $12.00/1M audio output tokens
+    "gpt-4o-mini-tts": {"prompt": 0.60, "cached_prompt": 0.60, "completion": 12.00},
+    # tts / tts-hd: billed per 1M input characters ($15 / $30), stored in prompt_tokens
+    "tts-1-hd": {"prompt": 30.00, "cached_prompt": 30.00, "completion": 0.0},
+    "tts-hd": {"prompt": 30.00, "cached_prompt": 30.00, "completion": 0.0},
+    "tts-1": {"prompt": 15.00, "cached_prompt": 15.00, "completion": 0.0},
+    "tts": {"prompt": 15.00, "cached_prompt": 15.00, "completion": 0.0},
     # Conservative fail-closed default for unrecognized models
-    "default": {"prompt": 2.50, "cached_prompt": 2.50, "completion": 15.00},
+    "default": {"prompt": 5.00, "cached_prompt": 5.00, "completion": 30.00},
 }
 
 

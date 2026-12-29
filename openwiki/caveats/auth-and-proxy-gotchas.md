@@ -11,7 +11,7 @@ tags:
 status: "stable"
 verified:
   by: "ai-agent"
-  at: "2026-12-12T14:00:00Z"
+  at: "2026-12-29T03:05:00Z"
 sources:
   - resource: "src/ai_sentinel/crypto.py"
   - resource: "src/ai_sentinel/server.py"
@@ -31,7 +31,7 @@ sources:
 
 ## 3. Never Commit Fernet Keys or Cloud Endpoints (`2026-12-12`)
 - **Trap:** Hardcoding a default symmetric Fernet key or personal Azure endpoint breaks key isolation and turns `.enc` files into obfuscation rather than encryption.
-- **Invariant:** `FernetKeyManager` has zero built-in default key and reads strictly from `SENTINEL_FERNET_KEY` (supporting both standard 44-byte `Fernet.generate_key()` keys and legacy raw 32-byte keys normalized via `base64.urlsafe_b64encode` for cross-version `cryptography` compatibility). `start.sh` passes `-e SENTINEL_FERNET_KEY` and `-e UPSTREAM_API_KEY` by variable name only so secret values never appear in process `argv` or `--dry-run` output.
+- **Invariant:** `FernetKeyManager` has zero built-in default key and reads strictly from `SENTINEL_FERNET_KEY` (supporting both standard 44-byte `Fernet.generate_key()` keys and legacy raw 32-byte keys normalized via `base64.urlsafe_b64encode` for cross-version `cryptography` compatibility). `start.sh` loads gitignored `.env` via pure-bash `load_dotenv()` (zero `eval`/`source`) and passes `-e SENTINEL_FERNET_KEY` and `-e UPSTREAM_API_KEY` by variable name only so secret values never appear in process `argv` or `--dry-run` output.
 
 ## 4. Historical `budget_scope` Must Stay Immutable (`2026-12-10`)
 - **Trap:** Moving a high-spend custom-capped token back to `"shared"` must not retroactively reclassify its earlier transactions into the shared pool, or shared-pool callers would instantly hit `HTTP 429`.

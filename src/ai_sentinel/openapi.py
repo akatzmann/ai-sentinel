@@ -14,6 +14,13 @@ def _route_catalog(default_model: str, default_embedding_model: str) -> List[Dic
         "model": default_embedding_model,
         "input": ["semantic collapse", "scarcity constraint"],
     }
+    audio_example = {
+        "model": "gpt-4o-mini-tts",
+        "voice": "ash",
+        "input": "Willkommen zur Live-Analyse!",
+        "instructions": "Speak like an enthusiastic German sports commentator.",
+        "response_format": "mp3",
+    }
     return [
         {
             "method": "GET",
@@ -181,6 +188,41 @@ def _route_catalog(default_model: str, default_embedding_model: str) -> List[Dic
             "supports_mock": True,
             "content_type": "application/json",
         },
+        {
+            "method": "POST",
+            "path": "/v1/audio/speech",
+            "tag": "Inference",
+            "operation_id": "createAudioSpeech",
+            "summary": "OpenAI-compatible text-to-speech audio proxy",
+            "description": "Forwards text-to-speech requests (including gpt-4o-mini-tts instructions, tts, and tts-hd) to the matched upstream route, returning binary audio with fail-closed budget enforcement or a $0.00 silent MP3 mock.",
+            "request_schema": "AudioSpeechRequest",
+            "response_schema": None,
+            "request_example": audio_example,
+            "supports_mock": True,
+            "content_type": "audio/mpeg",
+        },
+        {
+            "method": "POST",
+            "path": "/openai/deployments/{deployment}/audio/speech",
+            "tag": "Inference",
+            "operation_id": "createAzureAudioSpeech",
+            "summary": "Azure OpenAI deployment text-to-speech proxy",
+            "description": "Extracts the TTS model/deployment from {deployment} when omitted in the JSON body and proxies binary audio with fail-closed budget enforcement.",
+            "path_params": [
+                {
+                    "name": "deployment",
+                    "in": "path",
+                    "required": True,
+                    "description": "Azure OpenAI TTS deployment / model name (e.g. gpt-4o-mini-tts, tts-hd).",
+                    "schema": {"type": "string", "example": "gpt-4o-mini-tts"},
+                }
+            ],
+            "request_schema": "AudioSpeechRequest",
+            "response_schema": None,
+            "request_example": {"voice": "ash", "input": "Azure speech check"},
+            "supports_mock": True,
+            "content_type": "audio/mpeg",
+        },
     ]
 
 
@@ -259,7 +301,8 @@ def build_openapi_spec(
                 }
             }
         else:
-            ok_content = {ok_content_type: {"schema": {"type": "string"}}}
+            schema = {"type": "string", "format": "binary"} if ok_content_type.startswith("audio/") else {"type": "string"}
+            ok_content = {ok_content_type: {"schema": schema}}
 
         responses: Dict[str, Any] = {
             "200": {
@@ -511,6 +554,22 @@ def build_openapi_spec(
                         },
                         "usage": {"type": "object"},
                     },
+                },
+                "AudioSpeechRequest": {
+                    "type": "object",
+                    "properties": {
+                        "model": {"type": "string", "example": "gpt-4o-mini-tts"},
+                        "input": {"type": "string", "example": "Hello AI Sentinel!"},
+                        "voice": {"type": "string", "example": "ash", "default": "alloy"},
+                        "instructions": {"type": "string"},
+                        "response_format": {
+                            "type": "string",
+                            "enum": ["mp3", "opus", "aac", "flac", "wav", "pcm"],
+                            "default": "mp3",
+                        },
+                        "speed": {"type": "number", "minimum": 0.25, "maximum": 4.0},
+                    },
+                    "required": ["input"],
                 },
                 "ErrorResponse": {
                     "type": "object",

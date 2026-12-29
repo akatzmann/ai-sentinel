@@ -133,7 +133,14 @@ class TestCostLedger(unittest.TestCase):
     def test_current_model_pricing_rates(self):
         # Verify updated OpenAI/Azure Global Standard rates (1M prompt + 1M completion)
         expected = {
+            "gpt-6.2-sol": 2.00 + 10.00,
             "gpt-6.1-sol": 2.00 + 10.00,
+            "gpt-6.1-terra": 1.00 + 5.00,
+            "gpt-6-luna": 0.10 + 0.50,
+            "gpt-5.6-sol": 5.00 + 30.00,
+            "gpt-5.6-terra": 2.00 + 12.00,
+            "gpt-5.6-luna": 0.20 + 1.20,
+            "gpt-5.6": 5.00 + 30.00,
             "gpt-5.4": 2.50 + 15.00,
             "gpt-5.4-mini": 0.75 + 4.50,
             "gpt-5.4-nano": 0.20 + 1.25,
@@ -152,6 +159,25 @@ class TestCostLedger(unittest.TestCase):
         self.assertEqual(nano_rates["prompt"], 0.20)
         self.assertEqual(nano_rates["completion"], 1.25)
 
+        # GPT-5.6 variants must match exact tier (not gpt-5.6 or default)
+        sol56_rates, used_default = resolve_model_pricing("gpt-5.6-sol-2026-09-01")
+        self.assertFalse(used_default)
+        self.assertEqual(sol56_rates["prompt"], 5.00)
+        self.assertEqual(sol56_rates["cached_prompt"], 0.50)
+        self.assertEqual(sol56_rates["completion"], 30.00)
+
+        luna56_rates, used_default = resolve_model_pricing("gpt-5.6-luna-2026-09-01")
+        self.assertFalse(used_default)
+        self.assertEqual(luna56_rates["prompt"], 0.20)
+        self.assertEqual(luna56_rates["completion"], 1.20)
+
+        # GPT-6.1 Terra must match gpt-6.1-terra, NOT gpt-6.1
+        terra61_rates, used_default = resolve_model_pricing("gpt-6.1-terra-2026-11-01")
+        self.assertFalse(used_default)
+        self.assertEqual(terra61_rates["prompt"], 1.00)
+        self.assertEqual(terra61_rates["cached_prompt"], 0.05)
+        self.assertEqual(terra61_rates["completion"], 5.00)
+
         # Provider prefix stripped (e.g., openai/gpt-6.1-sol)
         sol_rates, used_default = resolve_model_pricing("openai/gpt-6.1-sol")
         self.assertFalse(used_default)
@@ -168,9 +194,9 @@ class TestCostLedger(unittest.TestCase):
         with patch("sys.stderr", stderr_buf):
             cost1 = self.ledger.calculate_cost("unknown-frontier-model", 1_000_000, 1_000_000, is_mock=False)
             cost2 = self.ledger.calculate_cost("unknown-frontier-model", 1_000_000, 1_000_000, is_mock=False)
-        # Conservative fail-closed default: $2.50 prompt + $15.00 completion
-        self.assertAlmostEqual(cost1, 17.50, places=6)
-        self.assertAlmostEqual(cost2, 17.50, places=6)
+        # Conservative fail-closed default: $5.00 prompt + $30.00 completion
+        self.assertAlmostEqual(cost1, 35.00, places=6)
+        self.assertAlmostEqual(cost2, 35.00, places=6)
         self.assertEqual(stderr_buf.getvalue().count("unknown-frontier-model"), 1)
 
     def test_cached_prompt_tokens_discount_and_clamping(self):

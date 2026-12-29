@@ -233,6 +233,9 @@ class TestSentinelServer(unittest.TestCase):
         self.assertIn("ApiKeyAuth", sec_schemes)
         self.assertIn("401", spec["paths"]["/v1/chat/completions"]["post"]["responses"])
         self.assertIn("401", spec["paths"]["/v1/embeddings"]["post"]["responses"])
+        self.assertIn("401", spec["paths"]["/v1/audio/speech"]["post"]["responses"])
+        self.assertIn("/openai/deployments/{deployment}/audio/speech", spec["paths"])
+        self.assertIn("AudioSpeechRequest", spec.get("components", {}).get("schemas", {}))
         self.assertIn("401", spec["paths"]["/budget"]["get"]["responses"])
         budget_props = spec["components"]["schemas"]["BudgetResponse"]["properties"]
         for field in (
@@ -290,6 +293,181 @@ class TestSentinelServer(unittest.TestCase):
         )
         self.assertIsNone(extract_client_token({"Authorization": "Bearer   "}))
         self.assertIsNone(extract_client_token({}))
+
+    def test_audio_speech_mock_and_validation(self):
+        # Empty input -> 400
+        req_bad = urllib.request.Request(
+            f"http://{self.host}:{self.port}/v1/audio/speech",
+            data=json.dumps({"model": "gpt-4o-mini-tts", "input": ""}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Mock-Mode": "true"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req_bad)
+        self.assertEqual(ctx.exception.code, 400)
+
+        # Valid mock request -> valid silent MP3 audio at $0.00 spend
+        req_ok = urllib.request.Request(
+            f"http://{self.host}:{self.port}/v1/audio/speech",
+            data=json.dumps({
+                "model": "gpt-4o-mini-tts",
+                "input": "Rom greift Neapel an!",
+                "voice": "ash",
+                "instructions": "Energetic sports commentator",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Mock-Mode": "true"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_ok) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("audio/mpeg", resp.headers.get("Content-Type", ""))
+            audio = resp.read()
+            self.assertGreater(len(audio), 400)
+            self.assertEqual(audio[0], 0xFF)
+            self.assertEqual(audio[1] & 0xE0, 0xE0)
+
+    def test_multi_endpoint_live_routing_audio_speech_and_ledger_spend(self):
+        import tempfile
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from ai_sentinel.crypto import FernetKeyManager
+        from ai_sentinel.ledger import CostLedger
+
+        captured = []
+        fake_mp3 = (b"\xff\xfb\x90\x64" + b"\x00" * 413) * 40  # ~16.7 KB
+
+        class FakeAzureHandler(BaseHTTPRequestHandler):
+            label = "primary"
+
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                captured.append({
+                    "label": self.label,
+                    "path": self.path,
+                    "api_key": self.headers.get("api-key"),
+                    "body": body,
+                })
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(fake_mp3)))
+                self.end_headers()
+                self.wfile.write(fake_mp3)
+
+        class PrimaryHandler(FakeAzureHandler):
+            label = "primary"
+
+        class SecondaryHandler(FakeAzureHandler):
+            label = "secondary"
+
+        primary_srv = HTTPServer(("127.0.0.1", 0), PrimaryHandler)
+        secondary_srv = HTTPServer(("127.0.0.1", 0), SecondaryHandler)
+        t1 = threading.Thread(target=primary_srv.serve_forever, daemon=True)
+        t2 = threading.Thread(target=secondary_srv.serve_forever, daemon=True)
+        t1.start()
+        t2.start()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ledger = CostLedger(
+                db_path=f"{tmpdir}/ledger.sqlite",
+                session_budget_usd=5.0,
+                daily_budget_usd=10.0,
+                max_rpm=60,
+            )
+            km = FernetKeyManager()
+            default_cfg = UpstreamConfig(
+                api_key="sk-primary-secret",
+                endpoint=f"http://127.0.0.1:{primary_srv.server_port}",
+                provider="azure",
+                api_version="2024-12-01-preview",
+            )
+            router = km.resolve_upstream_router(
+                default_cfg,
+                routes_json=json.dumps({
+                    "upstreams": {
+                        "azure-tts": {
+                            "provider": "azure",
+                            "endpoint": f"http://127.0.0.1:{secondary_srv.server_port}",
+                            "api_version": "2025-03-01-preview",
+                            "api_key": "sk-secondary-tts-secret",
+                        }
+                    },
+                    "routes": [
+                        {"match": "gpt-4o-mini-tts", "upstream": "azure-tts"},
+                        {"match": "*", "upstream": "default"},
+                    ],
+                }),
+            )
+            routed_srv = create_server(
+                host="127.0.0.1",
+                port=0,
+                upstream_config=default_cfg,
+                upstream_router=router,
+                ledger=ledger,
+                default_mock=False,
+            )
+            rport = routed_srv.server_address[1]
+            rt = threading.Thread(target=routed_srv.serve_forever, daemon=True)
+            rt.start()
+            try:
+                # /health shows route_count & patterns ONLY, never URLs or keys
+                with urllib.request.urlopen(f"http://127.0.0.1:{rport}/health") as hr:
+                    hdata = json.loads(hr.read().decode("utf-8"))
+                self.assertEqual(hdata["route_count"], 2)
+                self.assertEqual(hdata["routes"], ["gpt-4o-mini-tts", "*"])
+                self.assertNotIn("sk-secondary-tts-secret", json.dumps(hdata))
+
+                # 1. gpt-4o-mini-tts -> hits SECONDARY endpoint with 2025-03-01-preview + secondary key
+                req1 = urllib.request.Request(
+                    f"http://127.0.0.1:{rport}/v1/audio/speech",
+                    data=json.dumps({
+                        "model": "gpt-4o-mini-tts",
+                        "input": "Rom schlägt im Herbst zu!",
+                        "voice": "ash",
+                        "instructions": "Excited commentator",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req1) as r1:
+                    self.assertEqual(r1.status, 200)
+                    self.assertEqual(r1.read(), fake_mp3)
+
+                # 2. tts-hd -> matches '*' -> hits PRIMARY endpoint with 2024-12-01-preview + primary key
+                req2 = urllib.request.Request(
+                    f"http://127.0.0.1:{rport}/openai/deployments/tts-hd/audio/speech",
+                    data=json.dumps({"input": "Klassische Ansage.", "voice": "onyx"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req2) as r2:
+                    self.assertEqual(r2.status, 200)
+                    self.assertEqual(r2.read(), fake_mp3)
+
+                self.assertEqual(len(captured), 2)
+                self.assertEqual(captured[0]["label"], "secondary")
+                self.assertIn("/openai/deployments/gpt-4o-mini-tts/audio/speech?api-version=2025-03-01-preview", captured[0]["path"])
+                self.assertEqual(captured[0]["api_key"], "sk-secondary-tts-secret")
+                self.assertEqual(captured[0]["body"]["instructions"], "Excited commentator")
+
+                self.assertEqual(captured[1]["label"], "primary")
+                self.assertIn("/openai/deployments/tts-hd/audio/speech?api-version=2024-12-01-preview", captured[1]["path"])
+                self.assertEqual(captured[1]["api_key"], "sk-primary-secret")
+
+                # Verify both transactions recorded non-zero USD spend in CostLedger
+                overview = ledger.get_budget_overview()
+                self.assertEqual(overview["live_transactions"], 2)
+                self.assertGreater(overview["session_spend_usd"], 0.0)
+            finally:
+                routed_srv.shutdown()
+                routed_srv.server_close()
+                ledger.close()
+                primary_srv.shutdown()
+                primary_srv.server_close()
+                secondary_srv.shutdown()
+                secondary_srv.server_close()
 
 if __name__ == '__main__':
     unittest.main()

@@ -193,6 +193,7 @@ def main():
     parser.add_argument("--host", default=os.getenv("SENTINEL_HOST", "0.0.0.0"), help="Host to bind")
     parser.add_argument("--port", type=int, default=int(os.getenv("SENTINEL_PORT", "8088")), help="Port to bind")
     parser.add_argument("--key-file", default=os.getenv("SENTINEL_KEY_FILE", "/keys/oai_key.enc"), help="Path to Fernet encrypted key file")
+    parser.add_argument("--routes-file", default=os.getenv("SENTINEL_ROUTES_FILE", ""), help="Optional path to multi-endpoint routes JSON file")
     parser.add_argument("--data-dir", default=os.getenv("SENTINEL_DATA_DIR", "/data"), help="Directory for SQLite ledger")
     parser.add_argument("--mock", action="store_true", default=os.getenv("SENTINEL_DEFAULT_MOCK", "").strip().lower() == "true", help="Run in mock mode")
     parser.add_argument("--session-budget", type=float, default=_env_float("SENTINEL_SESSION_BUDGET_USD", 0.10), help="Session spend limit USD")
@@ -212,24 +213,30 @@ def main():
     print(f"  Multi-Tenant: {args.multi_tenant} | Session: ${args.session_budget:.2f} | Daily: ${args.daily_budget:.2f} | Max Daily: ${effective_max_daily:.2f} | Max RPM: {args.max_rpm}")
     print(f"============================================================")
 
-    # Initialize Key Decryptor & Upstream
+    # Initialize Key Decryptor & Upstream Router
     key_manager = FernetKeyManager()
     try:
         upstream_config = key_manager.resolve_upstream_config(key_file_path=args.key_file)
-        if upstream_config.api_key and (upstream_config.provider != "azure" or upstream_config.endpoint):
-            print(f"[crypto] Upstream credentials resolved (provider: {upstream_config.provider})")
+        upstream_router = key_manager.resolve_upstream_router(
+            upstream_config,
+            routes_file=args.routes_file or None,
+        )
+        if upstream_router.has_any_live_key():
+            route_info = f", routes: {len(upstream_router.rules)}" if upstream_router.rules else ""
+            print(f"[crypto] Upstream credentials resolved (default provider: {upstream_config.provider}{route_info})")
         elif upstream_config.api_key and upstream_config.provider == "azure" and not upstream_config.endpoint:
             print("[crypto] UPSTREAM_PROVIDER=azure requires UPSTREAM_ENDPOINT; fallback to mock mode.")
             args.mock = True
         else:
             print(
-                f"[crypto] No upstream key resolved (set UPSTREAM_API_KEY, or SENTINEL_FERNET_KEY + {args.key_file}); "
+                f"[crypto] No upstream key resolved (set UPSTREAM_API_KEY, SENTINEL_ROUTES_FILE, or SENTINEL_FERNET_KEY + {args.key_file}); "
                 "fallback to mock mode."
             )
             args.mock = True
     except Exception as e:
-        print(f"[crypto] Warning during key resolution: {e}; defaulting to mock mode.")
+        print(f"[crypto] Warning during key/route resolution: {e}; defaulting to mock mode.")
         upstream_config = key_manager.resolve_upstream_config(api_key="")
+        upstream_router = key_manager.resolve_upstream_router(upstream_config, routes_json="")
         args.mock = True
 
     # Initialize Spend Ledger
@@ -250,6 +257,7 @@ def main():
         host=args.host,
         port=args.port,
         upstream_config=upstream_config,
+        upstream_router=upstream_router,
         ledger=ledger,
         default_mock=args.mock,
         multi_tenant=args.multi_tenant,
